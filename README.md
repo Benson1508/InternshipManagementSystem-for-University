@@ -1,3 +1,9 @@
+Name: KUTTO BENSON
+RegNo. 24/U/2675/GIW/PS
+StudNo. 2401002675
+
+
+
 # Internship Management System
 
 A server-rendered PHP/MySQL application for managing the internship lifecycle across students, employers, university supervisors, and administrators.
