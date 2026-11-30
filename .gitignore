@@ -1,41 +1,41 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+# Local environment and secrets
+.env
+.env.*
+!.env.example
 
-# dependencies
-node_modules/
+# Composer dependencies and local metadata
+/vendor/
+composer.phar
 
-# Expo
-.expo/
-dist/
-web-build/
-expo-env.d.ts
+# Runtime and generated files
+/.expo/
+/cache/*
+/logs/*
+/temp/*
+/.maintenance
 
-# Native
-.kotlin/
-*.orig.*
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
+# User uploads and generated documents
+/uploads/*
+/public/uploads/*
+!/public/uploads/evaluations/
+/public/uploads/evaluations/*
+!/public/uploads/evaluations/.htaccess
 
-# Metro
-.metro-health-check*
+# Preserve runtime directories in version control when needed
+!/cache/.gitkeep
+!/logs/.gitkeep
+!/temp/.gitkeep
+!/uploads/.gitkeep
+!/public/uploads/.gitkeep
 
-# debug
-npm-debug.*
-yarn-debug.*
-yarn-error.*
-
-# macOS
+# IDE and operating-system files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.code-workspace
 .DS_Store
-*.pem
+Thumbs.db
 
-# local env files
-.env*.local
-
-# typescript
-*.tsbuildinfo
-
-# generated native folders
-/ios
-/android
+# PHP and web-server local output
+*.log
+.phpunit.result.cache

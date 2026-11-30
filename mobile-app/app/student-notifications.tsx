@@ -1,0 +1,18 @@
+import { useEffect, useState } from 'react';
+import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { getNotifications, markNotificationsRead } from '../lib/api';
+
+const colors = { ink: '#2F3B52', muted: '#6B7789', paper: '#F7F9FC', white: '#FFFFFF', accent: '#C4884B', line: '#E3E9F0' };
+type Notification = Record<string, string | number | null>;
+export default function StudentNotificationsScreen() {
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () => getNotifications().then((response) => setNotifications(response.notifications)).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load notifications.'));
+  useEffect(() => { load(); }, []);
+  const markAllRead = async () => { setBusy(true); try { await markNotificationsRead(); await load(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update notifications.'); } finally { setBusy(false); } };
+  const openNotification = async (item: Notification) => { if (!item.is_read) { try { await markNotificationsRead(Number(item.notification_id)); await load(); } catch {} } if (item.link) router.push(String(item.link) as never); };
+  return <SafeAreaView style={styles.safe}><View style={styles.header}><Pressable onPress={() => router.back()}><Text style={styles.back}>‹</Text></Pressable><View style={styles.heading}><Text style={styles.kicker}>STUDENT</Text><Text style={styles.title}>Notifications</Text></View><Pressable disabled={busy} onPress={markAllRead}><Text style={styles.markAll}>{busy ? '...' : 'Mark all read'}</Text></Pressable></View><ScrollView contentContainerStyle={styles.content}>{error ? <Text style={styles.error}>{error}</Text> : null}{notifications.length === 0 && !error ? <Text style={styles.empty}>You have no notifications.</Text> : null}{notifications.map((item) => <Pressable key={String(item.notification_id)} onPress={() => openNotification(item)} style={[styles.item, !item.is_read && styles.unread]}><View style={styles.dotWrap}>{!item.is_read ? <View style={styles.dot}/> : null}</View><View style={styles.itemCopy}><Text style={styles.message}>{String(item.message)}</Text><Text style={styles.date}>{String(item.created_at)}</Text></View><Text style={styles.chevron}>›</Text></Pressable>)}</ScrollView></SafeAreaView>;
+}
+const styles = StyleSheet.create({ safe: { backgroundColor: colors.paper, flex: 1 }, header: { alignItems: 'center', backgroundColor: colors.white, borderBottomColor: colors.line, borderBottomWidth: 1, flexDirection: 'row', padding: 14 }, back: { color: colors.accent, fontSize: 32, marginRight: 12 }, heading: { flex: 1 }, kicker: { color: colors.accent, fontSize: 9, fontWeight: '800', letterSpacing: 1.3 }, title: { color: colors.ink, fontSize: 19, fontWeight: '800', marginTop: 3 }, markAll: { color: colors.accent, fontSize: 10, fontWeight: '800' }, content: { padding: 15 }, error: { color: '#B45F4B', fontSize: 12 }, empty: { color: colors.muted, fontSize: 13, paddingVertical: 20 }, item: { alignItems: 'center', backgroundColor: colors.white, borderBottomColor: colors.line, borderBottomWidth: 1, flexDirection: 'row', padding: 13 }, unread: { backgroundColor: '#FFFCF6' }, dotWrap: { alignItems: 'center', width: 17 }, dot: { backgroundColor: colors.accent, borderRadius: 4, height: 8, width: 8 }, itemCopy: { flex: 1 }, message: { color: colors.ink, fontSize: 12, lineHeight: 18 }, date: { color: colors.muted, fontSize: 10, marginTop: 5 }, chevron: { color: colors.muted, fontSize: 22 } });
