@@ -16,7 +16,18 @@ require_once dirname(__DIR__) . '/includes/auth_check.php';
 require_once dirname(__DIR__) . '/includes/supervision_automation.php';
 require_once dirname(__DIR__) . '/includes/university_evaluations.php';
 require_once dirname(__DIR__) . '/includes/internship_periods.php';
+require_once dirname(__DIR__) . '/includes/attendance_reporting.php';
+require_once dirname(__DIR__) . '/includes/internship_marks.php';
 
+$isFacultyAdmin = isFacultyAdmin();
+if ($isFacultyAdmin) {
+    $pageTitle = 'Faculty Admin Dashboard';
+    $pageSubtitle = 'Academic overview for your assigned faculty';
+}
+$facultyId = $isFacultyAdmin ? getFacultyScope() : null;
+$attendanceSummary = $isFacultyAdmin && $facultyId
+    ? getAttendanceDashboardSummary((int)$facultyId)
+    : null;
 $sharedInternshipPeriod = getCurrentInternshipPeriod();
 
 // ============================================
@@ -41,6 +52,23 @@ if (!$supervisor) {
 }
 
 $supervisorId = (int)$supervisor['supervisor_id'];
+
+$unreadStudentMessageCount = (int)dbFetchValue(
+    'SELECT COUNT(*) FROM supervisor_messages WHERE supervisor_id = ? AND read_at IS NULL',
+    [$supervisorId]
+);
+$recentStudentMessages = dbFetchAll(
+    "SELECT m.message_id, m.message_body, m.created_at, m.read_at,
+            s.full_name AS student_name, s.student_number,
+            i.title AS internship_title
+     FROM supervisor_messages m
+     JOIN students s ON s.student_id = m.student_id
+     JOIN internships i ON i.internship_id = m.internship_id
+     WHERE m.supervisor_id = ?
+     ORDER BY m.created_at DESC, m.message_id DESC
+     LIMIT 5",
+    [$supervisorId]
+);
 
 // Safe accessors
 $displayName    = trim(($supervisor['title'] ?? '') . ' ' . ($supervisor['full_name'] ?? 'Supervisor'));
@@ -77,6 +105,7 @@ $assignments = dbFetchAll(
 
 $evaluationByInternship = [];
 $universityEvaluationTableReady = universityEvaluationTableExists();
+$courseworkMarksReady = internshipMarksSchemaReady();
 if ($universityEvaluationTableReady && !empty($assignments)) {
     $internshipIds = array_map(function ($assignment) {
         return (int)$assignment['internship_id'];
@@ -93,8 +122,9 @@ if ($universityEvaluationTableReady && !empty($assignments)) {
     }
 }
 
-$weeklyLogbookCount = (int)(dbFetchValue(
-    "SELECT COUNT(*)
+$weeklyLogbookStats = dbFetchOne(
+    "SELECT COUNT(*) AS total_submissions,
+            COALESCE(SUM(r.submission_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)), 0) AS recent_submissions
      FROM internship_reports r
      JOIN internships i ON i.internship_id = r.internship_id
      JOIN supervisor_assignments sa ON sa.internship_id = i.internship_id
@@ -104,7 +134,9 @@ $weeklyLogbookCount = (int)(dbFetchValue(
        AND r.file_path LIKE 'weekly_logbook_%'
        AND i.is_deleted = 0",
     [$supervisorId]
-) ?: 0);
+);
+$weeklyLogbookCount = (int)($weeklyLogbookStats['total_submissions'] ?? 0);
+$recentWeeklyLogbookCount = (int)($weeklyLogbookStats['recent_submissions'] ?? 0);
 
 $recentWeeklyLogbooks = dbFetchAll(
     "SELECT r.report_id, r.title, r.submission_date,
@@ -131,6 +163,7 @@ $assignmentIds = array_map(function ($a) { return (int)$a['assignment_id']; }, $
 
 $periodsByAssignment = [];
 $pendingPeriodCount  = 0;
+$expiredPeriodCount = 0;
 $donePeriodCount     = 0;
 
 if (!empty($assignmentIds)) {
@@ -152,10 +185,247 @@ if (!empty($assignmentIds)) {
 
         if ($p['status'] === 'done') {
             $donePeriodCount++;
+        } elseif ($p['status'] === 'inactive' || isSupervisionPeriodExpired($p['expected_end_date'] ?? null)) {
+            $expiredPeriodCount++;
         } else {
             $pendingPeriodCount++;
         }
     }
+}
+
+$logbookSummaryByInternship = [];
+$attendanceSummaryByInternship = [];
+$attendanceSchemaReady = attendanceWorkflowSchemaReady();
+$correctionCountByInternship = [];
+if (!empty($assignmentIds)) {
+    $internshipIds = array_map(function ($assignment) {
+        return (int)$assignment['internship_id'];
+    }, $assignments);
+    $internshipIn = implode(',', array_fill(0, count($internshipIds), '?'));
+
+    $logbookSummaries = dbFetchAll(
+        "SELECT i.internship_id,
+                MAX(r.submission_date) AS latest_submission,
+                SUM(r.submission_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)) AS submissions_last_30_days
+         FROM internship_reports r
+         JOIN internships i ON i.internship_id = r.internship_id
+         WHERE i.internship_id IN ($internshipIn)
+           AND r.report_type = 'other'
+           AND r.title LIKE 'Weekly Logbook - Week %'
+           AND r.file_path LIKE 'weekly_logbook_%'
+         GROUP BY i.internship_id",
+        $internshipIds
+    );
+    foreach ($logbookSummaries as $summary) {
+        $logbookSummaryByInternship[(int)$summary['internship_id']] = $summary;
+    }
+
+    if ($attendanceSchemaReady) {
+        $attendanceSummaries = dbFetchAll(
+            "SELECT internship_id,
+                    SUM(status = 'needs_review' AND review_decision = 'pending') AS needs_review,
+                    SUM(status = 'absent' AND attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)) AS absences_last_30_days
+             FROM internship_attendance
+             WHERE internship_id IN ($internshipIn)
+             GROUP BY internship_id",
+            $internshipIds
+        );
+        foreach ($attendanceSummaries as $summary) {
+            $attendanceSummaryByInternship[(int)$summary['internship_id']] = $summary;
+        }
+
+        $correctionSummaries = dbFetchAll(
+            "SELECT internship_id, COUNT(*) AS pending_corrections
+             FROM attendance_correction_requests
+             WHERE internship_id IN ($internshipIn)
+               AND status = 'pending'
+             GROUP BY internship_id",
+            $internshipIds
+        );
+        foreach ($correctionSummaries as $summary) {
+            $correctionCountByInternship[(int)$summary['internship_id']] = (int)$summary['pending_corrections'];
+        }
+    }
+}
+
+$fmtDate = function ($val, $fmt = 'd M Y') {
+    if (empty($val)) return '—';
+    if (function_exists('formatDate')) return formatDate($val, $fmt);
+    $ts = strtotime($val);
+    return $ts ? date($fmt, $ts) : '—';
+};
+$todayDate = date('Y-m-d');
+
+$evaluationSummary = [
+    'not_recorded' => 0,
+    'draft_saved' => 0,
+    'awaiting_review' => 0,
+    'needs_revision' => 0,
+    'approved' => 0,
+];
+$actionItems = [];
+foreach ($assignments as $assignment) {
+    $internshipId = (int)$assignment['internship_id'];
+    $studentName = (string)($assignment['student_name'] ?? 'Student');
+    $periods = $periodsByAssignment[(int)$assignment['assignment_id']] ?? [];
+    foreach ($periods as $period) {
+        if (($period['status'] ?? '') === 'done') {
+            continue;
+        }
+
+        $isExpired = ($period['status'] ?? '') === 'inactive'
+            || isSupervisionPeriodExpired($period['expected_end_date'] ?? null);
+        $isScheduled = !empty($period['start_date']) && $period['start_date'] > $todayDate;
+        if (!$isExpired && $isScheduled) {
+            continue;
+        }
+        $actionItems[] = [
+            'priority' => $isExpired ? 1 : 2,
+            'sort_date' => (string)($period['expected_end_date'] ?? ''),
+            'type' => $isExpired ? 'expired' : 'supervision',
+            'student_name' => $studentName,
+            'detail' => ($period['period_label'] ?? 'Supervision') . ' · due ' . $fmtDate($period['expected_end_date'] ?? null),
+            'url' => $isExpired
+                ? BASE_URL . '/supervisor/my_students.php?filter=pending'
+                : BASE_URL . '/supervisor/confirm_supervision.php?period_id=' . (int)$period['period_id'],
+            'action' => $isExpired ? 'Follow up with faculty admin' : 'Confirm supervision',
+        ];
+    }
+
+    if ($universityEvaluationTableReady) {
+        $internshipEvaluations = $evaluationByInternship[$internshipId] ?? [];
+        foreach ([1 => 'First', 2 => 'Second'] as $roundNumber => $roundLabel) {
+            $evaluation = $internshipEvaluations[$roundNumber] ?? null;
+            if (!$evaluation) {
+                $evaluationSummary['not_recorded']++;
+                continue;
+            }
+
+            if ($evaluation['status'] === 'pending') {
+                $evaluationSummary['awaiting_review']++;
+            } elseif ($evaluation['status'] === 'draft') {
+                $evaluationSummary['draft_saved']++;
+                $actionItems[] = [
+                    'priority' => 2,
+                    'sort_date' => (string)($evaluation['submitted_at'] ?? ''),
+                    'type' => 'evaluation',
+                    'student_name' => $studentName,
+                    'detail' => $roundLabel . ' supervision evaluation saved; coursework mark is ready to submit',
+                    'url' => BASE_URL . '/supervisor/coursework_marks.php',
+                    'action' => 'Submit coursework mark',
+                ];
+            } elseif ($evaluation['status'] === 'rejected') {
+                $evaluationSummary['needs_revision']++;
+                $actionItems[] = [
+                    'priority' => 1,
+                    'sort_date' => '',
+                    'type' => 'evaluation',
+                    'student_name' => $studentName,
+                    'detail' => $roundLabel . ' supervision evaluation returned for revision',
+                    'url' => BASE_URL . '/supervisor/evaluate_student.php?internship_id=' . $internshipId
+                        . '&supervision_number=' . $roundNumber,
+                    'action' => 'Revise evaluation',
+                ];
+            } elseif ($evaluation['status'] === 'approved') {
+                $evaluationSummary['approved']++;
+            }
+        }
+    }
+
+    $attendance = $attendanceSummaryByInternship[$internshipId] ?? [];
+    $needsReview = (int)($attendance['needs_review'] ?? 0);
+    $pendingCorrections = $correctionCountByInternship[$internshipId] ?? 0;
+    if ($needsReview + $pendingCorrections > 0) {
+        $actionItems[] = [
+            'priority' => 1,
+            'sort_date' => '',
+            'type' => 'attendance',
+            'student_name' => $studentName,
+            'detail' => $needsReview . ' attendance record' . ($needsReview === 1 ? '' : 's')
+                . ' and ' . $pendingCorrections . ' correction request' . ($pendingCorrections === 1 ? '' : 's')
+                . ' awaiting review',
+            'url' => BASE_URL . '/supervisor/attendance_review.php',
+            'action' => 'Review attendance',
+        ];
+    }
+}
+
+usort($actionItems, function ($left, $right) {
+    if ($left['priority'] !== $right['priority']) {
+        return $left['priority'] - $right['priority'];
+    }
+    return strcmp($left['sort_date'], $right['sort_date']);
+});
+
+$dashboardSearch = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '';
+$dashboardFilter = isset($_GET['filter']) && is_string($_GET['filter']) ? $_GET['filter'] : 'all';
+if (!in_array($dashboardFilter, ['all', 'needs_action', 'overdue', 'attendance', 'evaluation'], true)) {
+    $dashboardFilter = 'all';
+}
+$internshipStatusFilter = isset($_GET['internship_status']) && is_string($_GET['internship_status'])
+    ? $_GET['internship_status']
+    : 'all';
+if (!in_array($internshipStatusFilter, ['all', 'pending', 'in_progress', 'completed'], true)) {
+    $internshipStatusFilter = 'all';
+}
+
+$visibleAssignments = [];
+foreach ($assignments as $assignment) {
+    $internshipId = (int)$assignment['internship_id'];
+    $aid = (int)$assignment['assignment_id'];
+    $studentSearchText = implode(' ', [
+        $assignment['student_name'] ?? '',
+        $assignment['student_number'] ?? '',
+        $assignment['registration_number'] ?? '',
+        $assignment['internship_title'] ?? '',
+        $assignment['company_name'] ?? '',
+    ]);
+    if ($dashboardSearch !== '' && stripos($studentSearchText, $dashboardSearch) === false) {
+        continue;
+    }
+    if ($internshipStatusFilter !== 'all' && ($assignment['internship_status'] ?? '') !== $internshipStatusFilter) {
+        continue;
+    }
+
+    $hasOverdue = false;
+    $hasActionablePeriod = false;
+    foreach ($periodsByAssignment[$aid] ?? [] as $period) {
+        if (($period['status'] ?? '') === 'done') {
+            continue;
+        }
+        if (isSupervisionPeriodExpired($period['expected_end_date'] ?? null)) {
+            $hasOverdue = true;
+        } elseif (empty($period['start_date']) || $period['start_date'] <= $todayDate) {
+            $hasActionablePeriod = true;
+        }
+    }
+    $hasRevision = false;
+    $hasDraft = false;
+    foreach ($evaluationByInternship[$internshipId] ?? [] as $evaluation) {
+        if (($evaluation['status'] ?? '') === 'rejected') {
+            $hasRevision = true;
+        } elseif (($evaluation['status'] ?? '') === 'draft') {
+            $hasDraft = true;
+        }
+    }
+    $attendance = $attendanceSummaryByInternship[$internshipId] ?? [];
+    $hasAttendanceReview = (int)($attendance['needs_review'] ?? 0) > 0
+        || ($correctionCountByInternship[$internshipId] ?? 0) > 0;
+    $hasAction = $hasOverdue || $hasActionablePeriod || $hasRevision || $hasDraft || $hasAttendanceReview;
+
+    if ($dashboardFilter === 'needs_action' && !$hasAction) {
+        continue;
+    }
+    if ($dashboardFilter === 'overdue' && !$hasOverdue) {
+        continue;
+    }
+    if ($dashboardFilter === 'attendance' && !$hasAttendanceReview) {
+        continue;
+    }
+    if ($dashboardFilter === 'evaluation' && (!$universityEvaluationTableReady || (!$hasRevision && !$hasDraft))) {
+        continue;
+    }
+    $visibleAssignments[] = $assignment;
 }
 
 // ============================================
@@ -174,16 +444,6 @@ if (!empty($supervisor['full_name'])) {
     $initials = strtoupper(substr($parts[0], 0, 1) . (isset($parts[1]) ? substr($parts[1], 0, 1) : ''));
 }
 
-// ============================================
-// Safe formatters — avoid fatal if helper is missing
-// ============================================
-$fmtDate = function ($val, $fmt = 'd M Y') {
-    if (empty($val)) return '—';
-    if (function_exists('formatDate')) return formatDate($val, $fmt);
-    $ts = strtotime($val);
-    return $ts ? date($fmt, $ts) : '—';
-};
-
 require_once dirname(__DIR__) . '/includes/header.php';
 ?>
 
@@ -201,7 +461,51 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
 </pre>
 <?php endif; ?>
 
+<!-- Welcome banner -->
+<div class="welcome-banner">
+    <div class="welcome-identity">
+        <div class="welcome-avatar"><?php echo $initials !== '' ? htmlspecialchars($initials) : '‍'; ?></div>
+        <div class="welcome-text">
+            <h2>Welcome, <?php echo htmlspecialchars($displayName); ?></h2>
+            <?php if ($welcomeMeta !== ''): ?>
+                <p><?php echo $welcomeMeta; ?></p>
+            <?php endif; ?>
+        </div>
+    </div>
+    <div class="welcome-side">
+        <span class="status-pill status-pill-<?php echo htmlspecialchars($displayStatus); ?>">
+            <span class="status-pill-dot"></span>
+            <?php echo ucfirst(htmlspecialchars($displayStatus)); ?>
+        </span>
+    </div>
+</div>
+
 <div class="supervisor-dashboard">
+
+    <?php if ($isFacultyAdmin): ?>
+        <section class="faculty-attendance-panel" aria-label="Faculty attendance summary">
+            <div class="faculty-attendance-heading">
+                <div>
+                    <h2>Faculty attendance</h2>
+                    <p>Attendance records and reports for your faculty only.</p>
+                </div>
+                <div class="faculty-attendance-actions">
+                    <a class="btn btn-primary" href="<?php echo BASE_URL; ?>/admin/attendance.php">View and print reports</a>
+                    <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/supervisor/attendance_review.php">Review attendance</a>
+                </div>
+            </div>
+            <?php if ($attendanceSummary && $attendanceSummary['available']): ?>
+                <div class="faculty-attendance-stats">
+                    <article><strong><?php echo (int)$attendanceSummary['present_today']; ?></strong><span>Present today</span></article>
+                    <article><strong><?php echo (int)$attendanceSummary['absent_today']; ?></strong><span>Absent today</span></article>
+                    <article class="faculty-attendance-attention"><strong><?php echo (int)$attendanceSummary['needs_review']; ?></strong><span>Needs review</span></article>
+                    <article><strong><?php echo number_format((float)$attendanceSummary['average_attendance'], 1); ?>%</strong><span>Average attendance</span></article>
+                </div>
+            <?php else: ?>
+                <p class="faculty-attendance-unavailable">Attendance summary is unavailable. Check that the attendance workflow migrations have been applied and that your account is assigned to a faculty.</p>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
 
     <?php if (!$universityEvaluationTableReady): ?>
         <div class="alert alert-warning" role="alert">
@@ -209,25 +513,6 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
             <code>database/20261029_university_supervisor_evaluations.sql</code>.
         </div>
     <?php endif; ?>
-
-    <!-- Welcome banner -->
-    <div class="welcome-banner">
-        <div class="welcome-identity">
-            <div class="welcome-avatar"><?php echo $initials !== '' ? htmlspecialchars($initials) : '‍'; ?></div>
-            <div class="welcome-text">
-                <h2>Welcome, <?php echo htmlspecialchars($displayName); ?></h2>
-                <?php if ($welcomeMeta !== ''): ?>
-                    <p><?php echo $welcomeMeta; ?></p>
-                <?php endif; ?>
-            </div>
-        </div>
-        <div class="welcome-side">
-            <span class="status-pill status-pill-<?php echo htmlspecialchars($displayStatus); ?>">
-                <span class="status-pill-dot"></span>
-                <?php echo ucfirst(htmlspecialchars($displayStatus)); ?>
-            </span>
-        </div>
-    </div>
 
     <?php if ($sharedInternshipPeriod): ?>
         <div class="shared-internship-period" role="status">
@@ -274,60 +559,133 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
         <?php endif; ?>
     <?php endif; ?>
 
-    <!-- Pending callout — only shows when something needs action -->
-    <?php if ($pendingPeriodCount > 0): ?>
-        <div class="pending-callout">
-            <div class="pending-callout-icon">⏳</div>
-            <div class="pending-callout-body">
-                <strong>
-                    You have <?php echo (int)$pendingPeriodCount; ?>
-                    pending supervision<?php echo $pendingPeriodCount === 1 ? '' : 's'; ?> to confirm.
-                </strong>
-                <p>
-                    Scroll down to see the specific periods. Each one has a
-                    <em>Mark as Done</em> button when you're ready to confirm it.
-                </p>
+    <section class="action-center" aria-labelledby="action-center-heading">
+        <div class="action-center-heading">
+            <div>
+                <h2 id="action-center-heading">Needs your attention</h2>
+                <p>Prioritized tasks for your assigned students.</p>
             </div>
-            <div class="pending-callout-action">
-                <a href="<?php echo BASE_URL; ?>/supervisor/my_students.php" class="btn btn-warning btn-sm">
-                    Review All
-                </a>
-            </div>
+            <a href="<?php echo BASE_URL; ?>/supervisor/my_students.php" class="btn btn-secondary btn-sm">View all students</a>
         </div>
-    <?php endif; ?>
+        <?php if ($actionItems): ?>
+            <div class="action-task-list">
+                <?php foreach (array_slice($actionItems, 0, 6) as $actionItem): ?>
+                    <article class="action-task action-task-<?php echo htmlspecialchars($actionItem['type']); ?>">
+                        <div class="action-task-copy">
+                            <strong><?php echo htmlspecialchars($actionItem['student_name']); ?></strong>
+                            <span><?php echo htmlspecialchars($actionItem['detail']); ?></span>
+                            <?php if ($actionItem['type'] === 'expired'): ?>
+                                <small>This period has expired and cannot be confirmed here. Contact the faculty administrator.</small>
+                            <?php endif; ?>
+                        </div>
+                        <a class="btn <?php echo $actionItem['type'] === 'expired' ? 'btn-secondary' : 'btn-primary'; ?> btn-sm"
+                           href="<?php echo htmlspecialchars($actionItem['url']); ?>">
+                            <?php echo htmlspecialchars($actionItem['action']); ?>
+                        </a>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+            <?php if (count($actionItems) > 6): ?>
+                <p class="action-task-more"><?php echo count($actionItems) - 6; ?> more task<?php echo count($actionItems) - 6 === 1 ? '' : 's'; ?> appear in your student list.</p>
+            <?php endif; ?>
+        <?php elseif ($assignments): ?>
+            <p class="action-center-empty">
+                No overdue supervision is waiting<?php if ($universityEvaluationTableReady): ?>, no returned evaluations<?php endif; ?><?php if ($attendanceSchemaReady): ?>, and no attendance reviews<?php endif; ?>.
+            </p>
+        <?php else: ?>
+            <p class="action-center-empty">Assigned students and their tasks will appear here.</p>
+        <?php endif; ?>
+    </section>
 
     <!-- Quick stats -->
     <div class="stats-grid">
-        <div class="stat-card stat-card-primary">
-            <div class="stat-icon">‍</div>
+        <a href="<?php echo BASE_URL; ?>/supervisor/my_students.php" class="stat-card stat-card-primary stat-card-link">
+            <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo count($assignments); ?></div>
                 <div class="stat-label">Assigned Student<?php echo count($assignments) === 1 ? '' : 's'; ?></div>
             </div>
-        </div>
-
-        <div class="stat-card stat-card-warning">
-            <div class="stat-icon">⏳</div>
+        </a>
+        <a href="<?php echo BASE_URL; ?>/supervisor/my_students.php?filter=pending" class="stat-card stat-card-warning stat-card-link">
+            <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo (int)$pendingPeriodCount; ?></div>
-                <div class="stat-label">Pending Supervision<?php echo $pendingPeriodCount === 1 ? '' : 's'; ?></div>
+                <div class="stat-label">Open Supervision<?php echo $pendingPeriodCount === 1 ? '' : 's'; ?></div>
             </div>
-        </div>
-
-        <div class="stat-card stat-card-success">
+        </a>
+        <a href="<?php echo BASE_URL; ?>/supervisor/my_students.php?filter=overdue" class="stat-card stat-card-danger stat-card-link">
+            <div class="stat-icon">!</div>
+            <div class="stat-content">
+                <div class="stat-number"><?php echo (int)$expiredPeriodCount; ?></div>
+                <div class="stat-label">Expired — follow up</div>
+            </div>
+        </a>
+        <a href="<?php echo BASE_URL; ?>/supervisor/my_students.php?filter=done" class="stat-card stat-card-success stat-card-link">
             <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo (int)$donePeriodCount; ?></div>
                 <div class="stat-label">Completed Supervision<?php echo $donePeriodCount === 1 ? '' : 's'; ?></div>
             </div>
-        </div>
+        </a>
     </div>
+
+    <?php if ($universityEvaluationTableReady): ?>
+    <section class="evaluation-progress" aria-labelledby="evaluation-progress-heading">
+        <div class="evaluation-progress-heading">
+            <div>
+                <h3 id="evaluation-progress-heading" class="section-heading">Evaluation progress</h3>
+                <p>Two supervision rounds per assigned internship. Unrecorded rounds may not be due yet.</p>
+            </div>
+        </div>
+        <div class="evaluation-progress-grid">
+            <a class="evaluation-progress-card evaluation-progress-returned" href="?filter=evaluation#student-assignments">
+                <strong><?php echo (int)$evaluationSummary['needs_revision']; ?></strong>
+                <span>Returned for revision</span>
+            </a>
+            <a class="evaluation-progress-card" href="<?php echo BASE_URL; ?>/supervisor/coursework_marks.php">
+                <strong><?php echo (int)$evaluationSummary['draft_saved']; ?></strong>
+                <span>Saved drafts to submit</span>
+            </a>
+            <article class="evaluation-progress-card">
+                <strong><?php echo (int)$evaluationSummary['awaiting_review']; ?></strong>
+                <span>Awaiting faculty review</span>
+            </article>
+            <article class="evaluation-progress-card">
+                <strong><?php echo (int)$evaluationSummary['approved']; ?></strong>
+                <span>Approved</span>
+            </article>
+            <article class="evaluation-progress-card">
+                <strong><?php echo (int)$evaluationSummary['not_recorded']; ?></strong>
+                <span>Not yet recorded</span>
+            </article>
+        </div>
+    </section>
+    <?php endif; ?>
+
+    <section class="marks-actions-panel" aria-labelledby="marks-actions-heading">
+            <div class="marks-actions-intro">
+                <h3 id="marks-actions-heading" class="section-heading">Evaluation tasks</h3>
+                <p>Choose the scoring task you need. Presentation scoring opens after the coordinator starts sessions for your faculty.</p>
+            </div>
+            <div class="marks-actions-grid">
+                <a class="marks-action-card" href="<?php echo BASE_URL; ?>/supervisor/coursework_marks.php">
+                    <span class="marks-action-title">Coursework scoring</span>
+                    <span>Evaluate assigned students, then review and submit their coursework scores.</span>
+                    <strong>Open coursework scores &rarr;</strong>
+                </a>
+                <a class="marks-action-card" href="<?php echo BASE_URL; ?>/supervisor/presentation_marks.php">
+                    <span class="marks-action-title">Presentation scoring</span>
+                    <span>Score any student with an active presentation session out of 60.</span>
+                    <strong>Open presentation panel &rarr;</strong>
+                </a>
+            </div>
+    </section>
 
     <section class="weekly-logbooks-panel">
         <div class="weekly-logbooks-heading">
             <div>
                 <h3 class="section-heading">Weekly Logbooks</h3>
-                <p><?php echo $weeklyLogbookCount; ?> submitted by your assigned students</p>
+                <p><?php echo $weeklyLogbookCount; ?> submitted in total · <?php echo $recentWeeklyLogbookCount; ?> in the last 30 days</p>
             </div>
             <a href="<?php echo BASE_URL; ?>/supervisor/weekly_logbooks.php" class="btn btn-secondary btn-sm">View All</a>
         </div>
@@ -349,16 +707,118 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
         <?php endif; ?>
     </section>
 
+    <section class="weekly-logbooks-panel">
+        <div class="weekly-logbooks-heading">
+            <div>
+                <h3 class="section-heading">Messages from Students</h3>
+                <p><?php echo $unreadStudentMessageCount; ?> unread message<?php echo $unreadStudentMessageCount === 1 ? '' : 's'; ?></p>
+            </div>
+            <a href="<?php echo BASE_URL; ?>/supervisor/student_messages.php" class="btn btn-secondary btn-sm">Open Inbox</a>
+        </div>
+        <?php if ($recentStudentMessages): ?>
+            <div class="weekly-logbook-list">
+                <?php foreach ($recentStudentMessages as $message): ?>
+                    <?php
+                    $messagePreview = trim((string)$message['message_body']);
+                    if (mb_strlen($messagePreview, 'UTF-8') > 180) {
+                        $messagePreview = mb_substr($messagePreview, 0, 180, 'UTF-8') . '…';
+                    }
+                    ?>
+                    <div class="weekly-logbook-row">
+                        <div>
+                            <strong><?php echo htmlspecialchars($message['student_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
+                            <span><?php echo htmlspecialchars($message['student_number'], ENT_QUOTES, 'UTF-8'); ?> · <?php echo htmlspecialchars($message['internship_title'], ENT_QUOTES, 'UTF-8'); ?></span>
+                            <small><?php echo htmlspecialchars(formatDateTime($message['created_at']), ENT_QUOTES, 'UTF-8'); ?><?php echo empty($message['read_at']) ? ' · Unread' : ''; ?></small>
+                            <p><?php echo htmlspecialchars($messagePreview, ENT_QUOTES, 'UTF-8'); ?></p>
+                        </div>
+                        <a href="<?php echo BASE_URL; ?>/supervisor/student_messages.php?id=<?php echo (int)$message['message_id']; ?>" class="btn btn-primary btn-sm">Read</a>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php else: ?>
+            <p class="weekly-logbooks-empty">Messages from your assigned students will appear here.</p>
+        <?php endif; ?>
+    </section>
+
     <!-- Assigned students -->
     <?php if (!empty($assignments)): ?>
 
-        <h3 class="section-heading">My Students</h3>
+        <div class="student-list-heading" id="student-assignments">
+            <h3 class="section-heading">My Students</h3>
+            <span><?php echo count($visibleAssignments); ?> of <?php echo count($assignments); ?> assigned</span>
+        </div>
 
+        <form method="GET" class="dashboard-filters" role="search">
+            <label>
+                <span>Search students or companies</span>
+                <input type="search" name="q" value="<?php echo htmlspecialchars($dashboardSearch); ?>"
+                       placeholder="Name, student number, internship, company">
+            </label>
+            <label>
+                <span>Tasks</span>
+                <select name="filter">
+                    <?php foreach ([
+                        'all' => 'All students',
+                        'needs_action' => 'Needs action',
+                        'overdue' => 'Expired supervision',
+                        'attendance' => 'Attendance review',
+                        'evaluation' => 'Evaluation revision',
+                    ] as $value => $label): ?>
+                        <option value="<?php echo htmlspecialchars($value); ?>" <?php echo $dashboardFilter === $value ? 'selected' : ''; ?>>
+                            <?php echo htmlspecialchars($label); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <label>
+                <span>Internship status</span>
+                <select name="internship_status">
+                    <?php foreach ([
+                        'all' => 'All statuses',
+                        'pending' => 'Pending',
+                        'in_progress' => 'In progress',
+                        'completed' => 'Completed',
+                    ] as $value => $label): ?>
+                        <option value="<?php echo htmlspecialchars($value); ?>" <?php echo $internshipStatusFilter === $value ? 'selected' : ''; ?>>
+                            <?php echo htmlspecialchars($label); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <button type="submit" class="btn btn-primary btn-sm">Apply filters</button>
+            <?php if ($dashboardSearch !== '' || $dashboardFilter !== 'all' || $internshipStatusFilter !== 'all'): ?>
+                <a class="btn btn-secondary btn-sm" href="<?php echo BASE_URL; ?>/supervisor/dashboard.php#student-assignments">Clear</a>
+            <?php endif; ?>
+        </form>
+
+        <?php if ($visibleAssignments): ?>
         <div class="assignments-list">
-            <?php foreach ($assignments as $a):
+            <?php foreach ($visibleAssignments as $a):
                 $aid    = (int)$a['assignment_id'];
                 $periods = $periodsByAssignment[$aid] ?? [];
                 $internshipEvaluations = $evaluationByInternship[(int)$a['internship_id']] ?? [];
+                $nextEvaluationRound = null;
+                if ($universityEvaluationTableReady) {
+                    foreach ([1, 2] as $roundNumber) {
+                        $roundEvaluation = $internshipEvaluations[$roundNumber] ?? null;
+                        if (!$roundEvaluation || in_array($roundEvaluation['status'], ['draft', 'rejected'], true)) {
+                            $nextEvaluationRound = $roundNumber;
+                            break;
+                        }
+                    }
+                }
+                $attendanceSnapshot = $attendanceSummaryByInternship[(int)$a['internship_id']] ?? [];
+                $logbookSnapshot = $logbookSummaryByInternship[(int)$a['internship_id']] ?? [];
+                $pendingCorrections = $correctionCountByInternship[(int)$a['internship_id']] ?? 0;
+                $nextSupervision = null;
+                foreach ($periods as $period) {
+                    if (($period['status'] ?? '') !== 'done'
+                        && !isSupervisionPeriodExpired($period['expected_end_date'] ?? null)
+                        && ($nextSupervision === null
+                            || ($period['expected_end_date'] ?? '') < ($nextSupervision['expected_end_date'] ?? ''))) {
+                        $nextSupervision = $period;
+                    }
+                }
             ?>
                 <div class="assignment-card">
 
@@ -406,6 +866,35 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
                             –
                             <?php echo $fmtDate($a['internship_end'] ?? null); ?>
                         </span>
+                        <span class="internship-status-label">· <?php echo htmlspecialchars(ucfirst(str_replace('_', ' ', $a['internship_status'] ?? 'unknown'))); ?></span>
+                    </div>
+                    <div class="student-snapshot">
+                        <span>
+                            <strong>Attendance (30 days)</strong>
+                            <?php if ($attendanceSchemaReady): ?>
+                                <?php echo (int)($attendanceSnapshot['absences_last_30_days'] ?? 0); ?> absent
+                                · <?php echo (int)($attendanceSnapshot['needs_review'] ?? 0); ?> flagged
+                                · <?php echo (int)$pendingCorrections; ?> corrections
+                            <?php else: ?>
+                                Not available
+                            <?php endif; ?>
+                        </span>
+                        <span>
+                            <strong>Latest logbook</strong>
+                            <?php echo !empty($logbookSnapshot['latest_submission'])
+                                ? htmlspecialchars($fmtDate($logbookSnapshot['latest_submission'], 'd M Y'))
+                                : 'None submitted'; ?>
+                            · <?php echo (int)($logbookSnapshot['submissions_last_30_days'] ?? 0); ?> in 30 days
+                        </span>
+                        <span>
+                            <strong>Next supervision</strong>
+                            <?php echo $nextSupervision
+                                ? htmlspecialchars(($nextSupervision['period_label'] ?? 'Supervision') . ' · ' . $fmtDate($nextSupervision['expected_end_date'] ?? null))
+                                : 'None scheduled'; ?>
+                        </span>
+                        <?php if ($attendanceSchemaReady && ((int)($attendanceSnapshot['needs_review'] ?? 0) > 0 || $pendingCorrections > 0)): ?>
+                            <a href="<?php echo BASE_URL; ?>/supervisor/attendance_review.php">Open attendance reviews</a>
+                        <?php endif; ?>
                     </div>
 
                     <!-- Supervision periods -->
@@ -413,16 +902,19 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
                         <div class="ac-periods">
                             <?php foreach ($periods as $p):
                                 $isDone = (($p['status'] ?? '') === 'done');
-                                $isExpired = !$isDone && isSupervisionPeriodExpired($p['expected_end_date'] ?? null);
+                                $isInactive = (($p['status'] ?? '') === 'inactive');
+                                $isExpired = !$isDone && ($isInactive || isSupervisionPeriodExpired($p['expected_end_date'] ?? null));
+                                $hasStarted = hasSupervisionPeriodStarted($p['start_date'] ?? null);
+                                $isNotStarted = !$isDone && !$hasStarted;
                             ?>
-                                <div class="period-row <?php echo $isDone ? 'period-done' : 'period-pending'; ?>">
-                                    <div class="period-icon"><?php echo $isDone ? '' : '⏳'; ?></div>
+                                <div class="period-row <?php echo $isDone ? 'period-done' : ($isExpired ? 'period-expired' : 'period-pending'); ?>">
+                                    <div class="period-icon"></div>
 
                                     <div class="period-body">
                                         <div class="period-name">
                                             <?php echo htmlspecialchars($p['period_label'] ?? 'Supervision'); ?>
                                             <span class="period-badge <?php echo $isDone ? 'badge-done' : ($isExpired ? 'badge-expired' : 'badge-pending'); ?>">
-                                                <?php echo $isDone ? 'Done' : ($isExpired ? 'Expired — unconfirmed' : 'Pending'); ?>
+                                                <?php echo $isDone ? 'Done' : ($isInactive ? 'Inactive — admin extension required' : ($isExpired ? 'Expired — admin extension required' : ($isNotStarted ? 'Scheduled' : 'Pending'))); ?>
                                             </span>
                                         </div>
                                         <div class="period-dates">
@@ -444,6 +936,12 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
                                             <div class="period-actions">
                                                 <span class="btn btn-secondary btn-sm" aria-disabled="true" title="The confirmation period has ended">
                                                     Confirmation period ended
+                                                </span>
+                                            </div>
+                                        <?php elseif ($isNotStarted): ?>
+                                            <div class="period-actions">
+                                                <span class="btn btn-secondary btn-sm" aria-disabled="true" title="Confirmation is available on or after the scheduled start date">
+                                                    Scheduled — starts <?php echo $fmtDate($p['start_date'] ?? null); ?>
                                                 </span>
                                             </div>
                                         <?php else: ?>
@@ -469,6 +967,12 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
                         <span class="ac-footer-meta">
                             Assigned on <?php echo $fmtDate($a['assigned_at'] ?? null); ?>
                         </span>
+                        <?php if ($courseworkMarksReady && $nextEvaluationRound !== null): ?>
+                            <a href="<?php echo BASE_URL; ?>/supervisor/evaluate_student.php?internship_id=<?php echo (int)$a['internship_id']; ?>&supervision_number=<?php echo $nextEvaluationRound; ?>"
+                               class="btn btn-primary btn-sm">
+                                Evaluate Student
+                            </a>
+                        <?php endif; ?>
                         <?php if ($universityEvaluationTableReady): ?>
                             <?php foreach ([1 => 'First', 2 => 'Second'] as $roundNumber => $roundLabel):
                                 $roundEvaluation = $internshipEvaluations[$roundNumber] ?? null;
@@ -495,7 +999,7 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
                             }
                         ?>
                             <div class="evaluation-status evaluation-status-<?php echo htmlspecialchars($roundEvaluation['status']); ?>">
-                                <?php echo htmlspecialchars($roundLabel . ' evaluation ' . $roundEvaluation['status']); ?>
+                                <?php echo htmlspecialchars($roundLabel . ' evaluation ' . ($roundEvaluation['status'] === 'draft' ? 'saved as draft' : $roundEvaluation['status'])); ?>
                                 <?php if ($roundEvaluation['status'] === 'rejected' && !empty($roundEvaluation['review_reason'])): ?>
                                     — <?php echo htmlspecialchars($roundEvaluation['review_reason']); ?>
                                 <?php endif; ?>
@@ -505,6 +1009,13 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
                 </div>
             <?php endforeach; ?>
         </div>
+        <?php else: ?>
+            <div class="empty-state filtered-empty-state">
+                <h3>No students match these filters</h3>
+                <p>Try a different search or clear the selected filters.</p>
+                <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/supervisor/dashboard.php#student-assignments">Clear filters</a>
+            </div>
+        <?php endif; ?>
 
     <?php else: ?>
         <!-- Empty state -->
@@ -539,6 +1050,85 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
     .shared-internship-countdown { font-weight: 600; }
     .shared-internship-countdown-waiting { color: var(--secondary-text); font-size: 13px !important; }
     .supervisor-dashboard { max-width: 1100px; margin: 0 auto; }
+    .action-center {
+        background: var(--card-bg); border: 1px solid var(--border-color);
+        border-radius: 12px; margin-bottom: 22px; padding: 18px 20px;
+    }
+    .action-center-heading, .evaluation-progress-heading, .student-list-heading {
+        align-items: center; display: flex; flex-wrap: wrap; gap: 12px;
+        justify-content: space-between;
+    }
+    .action-center-heading h2 { color: var(--primary-text); font-size: 18px; margin: 0 0 4px; }
+    .action-center-heading p, .evaluation-progress-heading p {
+        color: var(--secondary-text); font-size: 13px; margin: 0;
+    }
+    .action-task-list { margin-top: 12px; }
+    .action-task {
+        align-items: center; border-top: 1px solid var(--border-color);
+        display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between;
+        padding: 12px 0;
+    }
+    .action-task-copy { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 220px; }
+    .action-task-copy strong { color: var(--primary-text); font-size: 14px; }
+    .action-task-copy span { color: var(--secondary-text); font-size: 13px; }
+    .action-task-copy small { color: #8A4A3A; font-size: 12px; }
+    .action-task-expired { background: #FFF9F7; }
+    .action-task-more, .action-center-empty { color: var(--secondary-text); font-size: 13px; margin: 12px 0 0; }
+    .evaluation-progress { margin: 0 0 22px; }
+    .evaluation-progress-heading .section-heading { margin: 0; }
+    .evaluation-progress-heading p { margin-top: 4px; }
+    .evaluation-progress-grid {
+        display: grid; gap: 10px; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 12px;
+    }
+    .evaluation-progress-card {
+        background: var(--card-bg); border: 1px solid var(--border-color);
+        border-radius: 10px; display: flex; flex-direction: column; gap: 4px;
+        min-width: 0; padding: 14px; text-decoration: none;
+    }
+    .evaluation-progress-card strong { color: var(--primary-text); font-size: 22px; }
+    .evaluation-progress-card span { color: var(--secondary-text); font-size: 12px; }
+    .evaluation-progress-returned { border-color: #D08770; }
+    .evaluation-progress-returned strong { color: #9B3D34; }
+    .student-list-heading { margin-bottom: 10px; }
+    .student-list-heading .section-heading { margin: 0; }
+    .student-list-heading > span { color: var(--secondary-text); font-size: 13px; }
+    .dashboard-filters {
+        align-items: end; background: var(--card-bg); border: 1px solid var(--border-color);
+        border-radius: 10px; display: grid; gap: 10px;
+        grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(140px, 1fr)) auto auto;
+        margin-bottom: 16px; padding: 12px;
+    }
+    .dashboard-filters label { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .dashboard-filters label span { color: var(--secondary-text); font-size: 11px; font-weight: 600; }
+    .dashboard-filters input, .dashboard-filters select {
+        background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px;
+        color: var(--primary-text); font: inherit; font-size: 13px; min-height: 36px;
+        min-width: 0; padding: 7px 9px; width: 100%;
+    }
+    .student-snapshot {
+        align-items: flex-start; background: var(--page-bg); border-bottom: 1px solid var(--border-color);
+        display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 11px 20px;
+    }
+    .student-snapshot span { color: var(--secondary-text); font-size: 12px; }
+    .student-snapshot strong { color: var(--primary-text); margin-right: 4px; }
+    .student-snapshot a { color: var(--accent-color); font-size: 12px; font-weight: 600; }
+    .internship-status-label { color: var(--secondary-text); font-size: 12px; }
+    .filtered-empty-state { margin-bottom: 20px; padding: 30px 20px; }
+    .filtered-empty-state h3 { font-size: 18px; }
+    .filtered-empty-state .btn { margin-top: 14px; }
+    .faculty-attendance-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; margin: 0 0 20px; padding: 18px; }
+    .faculty-attendance-heading { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; margin-bottom: 14px; }
+    .faculty-attendance-heading h2 { color: var(--primary-text); font-size: 18px; margin: 0 0 5px; }
+    .faculty-attendance-heading p, .faculty-attendance-unavailable { color: var(--secondary-text); font-size: 13px; margin: 0; }
+    .faculty-attendance-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .faculty-attendance-actions .btn { border-radius: 6px; font-size: 12px; padding: 8px 12px; text-decoration: none; }
+    .faculty-attendance-actions .btn-primary { background: var(--accent-color); color: #fff; }
+    .faculty-attendance-actions .btn-secondary { background: var(--page-bg); border: 1px solid var(--border-color); color: var(--primary-text); }
+    .faculty-attendance-stats { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .faculty-attendance-stats article { background: var(--page-bg); border: 1px solid var(--border-color); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; padding: 12px; }
+    .faculty-attendance-stats strong { color: var(--primary-text); font-size: 21px; }
+    .faculty-attendance-stats span { color: var(--secondary-text); font-size: 12px; }
+    .faculty-attendance-stats .faculty-attendance-attention { border-color: var(--warning, #E4B75B); }
     .weekly-logbooks-panel {
         background: var(--card-bg); border: 1px solid var(--border-color);
         border-radius: 12px; padding: 18px 20px; margin: 0 0 26px;
@@ -554,12 +1144,30 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
     .weekly-logbooks-panel .btn { display: inline-flex; align-items: center; padding: 7px 12px; border-radius: 6px; text-decoration: none; font-size: 12px; white-space: nowrap; }
     .weekly-logbooks-panel .btn-primary { background: var(--accent-color); color: #fff; }
     .weekly-logbooks-panel .btn-secondary { background: var(--page-bg); color: var(--primary-text); border: 1px solid var(--border-color); }
+    .marks-actions-panel {
+        background: var(--card-bg); border: 1px solid var(--border-color);
+        border-radius: 12px; padding: 18px; margin: 18px 0;
+    }
+    .marks-actions-intro .section-heading { margin: 0; }
+    .marks-actions-intro p { margin: 5px 0 14px; color: var(--secondary-text); font-size: 13px; }
+    .marks-actions-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .marks-action-card {
+        display: flex; flex-direction: column; gap: 7px; padding: 15px;
+        border: 1px solid var(--border-color); border-radius: 9px;
+        color: var(--primary-text); text-decoration: none; background: var(--page-bg);
+    }
+    .marks-action-card:hover { border-color: var(--accent-color); box-shadow: var(--shadow-sm); }
+    .marks-action-card span:not(.marks-action-title) { color: var(--secondary-text); font-size: 13px; }
+    .marks-action-title { font-weight: 700; font-size: 16px; }
+    .marks-action-card strong { color: var(--accent-color); font-size: 13px; margin-top: 3px; }
     .ac-footer .btn { display: inline-flex; align-items: center; padding: 7px 12px; border-radius: 6px; text-decoration: none; font-size: 12px; white-space: nowrap; }
     .ac-footer .btn-primary { background: var(--accent-color); color: #fff; }
     .evaluation-status { margin-top: 10px; font-size: 13px; color: var(--secondary-text); }
     .evaluation-status-rejected { color: var(--danger, #C0554A); }
     .evaluation-status-approved { color: var(--success, #4F9A94); }
     @media (max-width: 640px) { .weekly-logbook-row { align-items: flex-start; flex-direction: column; } }
+    @media (max-width: 640px) { .marks-actions-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 640px) { .faculty-attendance-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .faculty-attendance-panel { padding: 14px; } }
 
     /* Welcome banner */
     .welcome-banner {
@@ -606,35 +1214,10 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
     }
     .status-pill-inactive .status-pill-dot { background: var(--danger, #C0554A); }
 
-    /* Pending callout */
-    .pending-callout {
-        display: flex; align-items: center; gap: 16px;
-        padding: 16px 22px;
-        background: #FDF9EF;
-        border: 1px solid #E4B75B;
-        border-left: 5px solid #E4B75B;
-        border-radius: 12px;
-        margin-bottom: 22px;
-        flex-wrap: wrap;
-    }
-    .pending-callout-icon {
-        font-size: 30px; flex-shrink: 0; line-height: 1;
-    }
-    .pending-callout-body { flex: 1; min-width: 220px; }
-    .pending-callout-body strong {
-        display: block; font-size: 15px;
-        color: #8A6D2A; margin-bottom: 4px;
-    }
-    .pending-callout-body p {
-        margin: 0; font-size: 13.5px;
-        color: #2F3B52; line-height: 1.55;
-    }
-    .pending-callout-action { flex-shrink: 0; }
-
     /* Stats grid */
     .stats-grid {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 14px;
         margin-bottom: 26px;
     }
@@ -644,6 +1227,8 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
         gap: 14px; border: 1px solid var(--border-color);
         transition: box-shadow 0.2s ease, transform 0.2s ease;
     }
+    .stat-card-link { color: inherit; text-decoration: none; }
+    .stat-card-link:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 3px; }
     .stat-card:hover {
         transform: translateY(-1px);
         box-shadow: 0 4px 14px rgba(0,0,0,0.06);
@@ -667,6 +1252,7 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
     .stat-card-primary .stat-number { color: #3E6291; }
     .stat-card-warning .stat-number { color: #E4B75B; }
     .stat-card-success .stat-number { color: #7FB69E; }
+    .stat-card-danger .stat-number { color: #B45B4E; }
 
     /* Section heading */
     .section-heading {
@@ -850,6 +1436,9 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
     @media (max-width: 768px) {
         .supervisor-dashboard { padding: 0 12px; }
         .stats-grid { grid-template-columns: 1fr; gap: 10px; }
+        .evaluation-progress-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-filters label:first-child { grid-column: 1 / -1; }
         .ac-header { flex-direction: column; align-items: flex-start; }
         .ac-internship { text-align: left; }
         .period-name { font-size: 13.5px; }
@@ -860,9 +1449,10 @@ echo 'Pending: ' . $pendingPeriodCount . ' / Done: ' . $donePeriodCount . "\n";
         .stat-number { font-size: 20px; }
         .ac-header, .ac-periods, .ac-footer { padding: 12px 14px; }
         .ac-period { padding: 10px 14px; }
-        .pending-callout { flex-direction: column; align-items: flex-start; }
-        .pending-callout-action { width: 100%; }
-        .pending-callout-action .btn { width: 100%; justify-content: center; }
+        .student-snapshot { padding: 10px 14px; }
+        .dashboard-filters { grid-template-columns: 1fr; }
+        .dashboard-filters label:first-child { grid-column: auto; }
+        .dashboard-filters .btn { justify-content: center; }
     }
 </style>
 

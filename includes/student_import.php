@@ -1,5 +1,5 @@
 <?php
-// CSV student import helpers.
+// Student roster import helpers.
 
 class StudentImportException extends RuntimeException {}
 
@@ -28,6 +28,152 @@ function parseStudentCsv($filePath, $defaultFacultyId, $facultyScope = null) {
         throw new StudentImportException('The CSV file is empty.');
     }
 
+    $records = [];
+    $lineNumber = 1;
+    while (($record = fgetcsv($handle)) !== false) {
+        $lineNumber++;
+        if (count(array_filter($record, static function ($value) {
+            return trim((string)$value) !== '';
+        })) === 0) {
+            continue;
+        }
+        if (count($records) >= 500) {
+            fclose($handle);
+            throw new StudentImportException('A single upload can contain no more than 500 student rows.');
+        }
+        $records[] = [$lineNumber, $record];
+    }
+    fclose($handle);
+
+    return parseStudentImportRows($headers, $records, $defaultFacultyId, $facultyScope);
+}
+
+function parseStudentImportFile($filePath, $extension, $defaultFacultyId, $facultyScope = null) {
+    $extension = strtolower((string)$extension);
+    if (!in_array($extension, ['csv', 'xlsx', 'xls'], true)) {
+        throw new StudentImportException('Upload a CSV or Excel workbook (.xlsx or .xls).');
+    }
+    if (!is_file($filePath) || !is_readable($filePath)) {
+        throw new StudentImportException('The uploaded student file cannot be read.');
+    }
+    if ((int)filesize($filePath) <= 0) {
+        throw new StudentImportException('The uploaded student file is empty.');
+    }
+    if ((int)filesize($filePath) > 5 * 1024 * 1024) {
+        throw new StudentImportException('The student file must be no larger than 5 MB.');
+    }
+
+    if ($extension === 'csv') {
+        return parseStudentCsv($filePath, $defaultFacultyId, $facultyScope);
+    }
+
+    return parseStudentExcel($filePath, $extension, $defaultFacultyId, $facultyScope);
+}
+
+function studentImportExcelCellValue($cell) {
+    if ($cell->getDataType() === \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_FORMULA) {
+        throw new StudentImportException('Excel files must contain cell values, not formulas. Replace formulas with their values and upload again.');
+    }
+
+    $value = $cell->getFormattedValue();
+    if (is_object($value) && method_exists($value, 'getPlainText')) {
+        $value = $value->getPlainText();
+    }
+
+    if ($value === null) {
+        return '';
+    }
+    if (!is_scalar($value)) {
+        return '';
+    }
+
+    return (string)$value;
+}
+
+function parseStudentExcel($filePath, $extension, $defaultFacultyId, $facultyScope = null) {
+    $autoload = BASE_PATH . '/vendor/autoload.php';
+    if (!is_file($autoload)) {
+        throw new StudentImportException('Excel uploads require the PhpSpreadsheet dependency.');
+    }
+    require_once $autoload;
+    if (!class_exists('\\PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx')
+        || !class_exists('\\PhpOffice\\PhpSpreadsheet\\Reader\\Xls')) {
+        throw new StudentImportException('The Excel reader is unavailable. Please contact the administrator.');
+    }
+
+    $spreadsheet = null;
+    try {
+        $reader = $extension === 'xlsx'
+            ? new \PhpOffice\PhpSpreadsheet\Reader\Xlsx()
+            : new \PhpOffice\PhpSpreadsheet\Reader\Xls();
+        $worksheets = $reader->listWorksheetInfo($filePath);
+        if (!$worksheets || empty($worksheets[0]['worksheetName'])) {
+            throw new StudentImportException('The Excel workbook does not contain a readable worksheet.');
+        }
+
+        $worksheetName = $worksheets[0]['worksheetName'];
+        if ((int)($worksheets[0]['totalRows'] ?? 0) > 501
+            || (int)($worksheets[0]['totalColumns'] ?? 0) > 50) {
+            throw new StudentImportException('The first worksheet can contain at most 500 student rows and 50 columns.');
+        }
+
+        $reader->setLoadSheetsOnly([$worksheetName]);
+        $reader->setReadDataOnly(false);
+        $spreadsheet = $reader->load($filePath);
+        $worksheet = $spreadsheet->getSheetByName($worksheetName);
+        if (!$worksheet) {
+            throw new StudentImportException('The first worksheet could not be read.');
+        }
+
+        $highestRow = (int)$worksheet->getHighestDataRow();
+        $highestColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString(
+            $worksheet->getHighestDataColumn()
+        );
+        if ($highestRow > 501 || $highestColumn > 50) {
+            throw new StudentImportException('The first worksheet can contain at most 500 student rows and 50 columns.');
+        }
+
+        $headers = [];
+        for ($column = 1; $column <= $highestColumn; $column++) {
+            $coordinate = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($column) . '1';
+            $headers[] = studentImportExcelCellValue($worksheet->getCell($coordinate));
+        }
+
+        $records = [];
+        for ($rowNumber = 2; $rowNumber <= $highestRow; $rowNumber++) {
+            $record = [];
+            $hasValue = false;
+            for ($column = 1; $column <= $highestColumn; $column++) {
+                $coordinate = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($column) . $rowNumber;
+                $value = studentImportExcelCellValue($worksheet->getCell($coordinate));
+                $record[] = $value;
+                if (trim($value) !== '') {
+                    $hasValue = true;
+                }
+            }
+            if ($hasValue) {
+                $records[] = [$rowNumber, $record];
+            }
+        }
+    } catch (StudentImportException $exception) {
+        throw $exception;
+    } catch (Throwable $exception) {
+        error_log('Student Excel workbook parsing failed: ' . $exception->getMessage());
+        throw new StudentImportException('The Excel workbook could not be read. Save it as a valid .xlsx or .xls file and try again.');
+    } finally {
+        if ($spreadsheet instanceof \PhpOffice\PhpSpreadsheet\Spreadsheet) {
+            $spreadsheet->disconnectWorksheets();
+        }
+    }
+
+    if (count($records) > 500) {
+        throw new StudentImportException('A single upload can contain no more than 500 student rows.');
+    }
+
+    return parseStudentImportRows($headers, $records, $defaultFacultyId, $facultyScope);
+}
+
+function parseStudentImportRows(array $headers, array $records, $defaultFacultyId, $facultyScope = null) {
     if (isset($headers[0])) {
         $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)$headers[0]);
     }
@@ -54,11 +200,9 @@ function parseStudentCsv($filePath, $defaultFacultyId, $facultyScope = null) {
     $requiredFields = ['full_name', 'email', 'student_number', 'registration_number', 'course', 'phone'];
     $missingFields = array_values(array_diff($requiredFields, array_keys($headerMap)));
     if ($missingFields) {
-        fclose($handle);
-        throw new StudentImportException('CSV is missing required columns: ' . implode(', ', $missingFields) . '.');
+        throw new StudentImportException('The import file is missing required columns: ' . implode(', ', $missingFields) . '.');
     }
     if (!isset($headerMap['faculty']) && (int)$defaultFacultyId <= 0 && $facultyScope === null) {
-        fclose($handle);
         throw new StudentImportException('Include a Faculty column or choose a default faculty.');
     }
 
@@ -84,18 +228,9 @@ function parseStudentCsv($filePath, $defaultFacultyId, $facultyScope = null) {
     $seenStudentNumbers = [];
     $seenRegistrationNumbers = [];
     $rows = [];
-    $lineNumber = 1;
-    while (($record = fgetcsv($handle)) !== false) {
-        $lineNumber++;
-        if (count(array_filter($record, static function ($value) {
-            return trim((string)$value) !== '';
-        })) === 0) {
-            continue;
-        }
-        if (count($rows) >= 500) {
-            fclose($handle);
-            throw new StudentImportException('A single upload can contain no more than 500 student rows.');
-        }
+    foreach ($records as $recordData) {
+        $lineNumber = (int)$recordData[0];
+        $record = $recordData[1];
 
         $get = static function ($field) use ($record, $headerMap) {
             return isset($headerMap[$field]) ? trim((string)($record[$headerMap[$field]] ?? '')) : '';
@@ -162,10 +297,9 @@ function parseStudentCsv($filePath, $defaultFacultyId, $facultyScope = null) {
         }
         $rows[] = $row;
     }
-    fclose($handle);
 
     if (!$rows) {
-        throw new StudentImportException('No student rows were found in the CSV.');
+        throw new StudentImportException('No student rows were found in the uploaded file.');
     }
 
     return [
@@ -199,7 +333,7 @@ function importStudentRows($rows, $createdBy) {
             $facultyId = (int)$row['faculty_id'];
 
             if (isset($seenEmails[$email]) || isset($seenStudentNumbers[$studentNumber]) || isset($seenRegistrationNumbers[$registrationNumber])) {
-                throw new StudentImportException('Duplicate data was found in the upload. Please upload and preview the CSV again.');
+                throw new StudentImportException('Duplicate data was found in the upload. Please upload and preview the file again.');
             }
             $seenEmails[$email] = true;
             $seenStudentNumbers[$studentNumber] = true;
@@ -207,7 +341,7 @@ function importStudentRows($rows, $createdBy) {
 
             if (dbFetchOne('SELECT user_id FROM users WHERE email = ? LIMIT 1', [$email])
                 || dbFetchOne('SELECT student_id FROM students WHERE student_number = ? OR registration_number = ? LIMIT 1', [$studentNumber, $registrationNumber])) {
-                throw new StudentImportException('Student data changed after preview. No accounts were created; please upload and preview the CSV again.');
+                throw new StudentImportException('Student data changed after preview. No accounts were created; please upload and preview the file again.');
             }
 
             $faculty = dbFetchOne('SELECT faculty_id FROM faculties WHERE faculty_id = ?', [$facultyId]);

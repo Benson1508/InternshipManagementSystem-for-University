@@ -288,7 +288,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
     <!-- Info Card -->
     <div class="info-card">
-        <div class="info-icon">ℹ</div>
+        <div class="info-icon"></div>
         <div class="info-content">
             <h4>About Site Settings</h4>
             <ul>

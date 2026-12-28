@@ -159,7 +159,7 @@ function renderForm(action: Action, form: Record<string, string | number>, set: 
     <Choice label="Student" options={options.students.map((item) => ({ label: `${item.full_name} (${item.student_number})`, value: Number(item.student_id) }))} value={Number(form.student_id || 0)} onChange={(value) => set('student_id', Number(value))} />
     <Choice label="Employer" options={options.employers.map((item) => ({ label: String(item.company_name), value: Number(item.employer_id) }))} value={Number(form.employer_id || 0)} onChange={(value) => set('employer_id', Number(value))} />
     <Choice label="Open opportunity (optional)" options={options.opportunities.map((item) => ({ label: String(item.title), value: Number(item.opportunity_id) }))} value={Number(form.opportunity_id || 0)} onChange={(value) => set('opportunity_id', Number(value))} allowEmpty />
-    <Field label="Internship title" field="title" form={form} set={set} /><Field label="Description" field="description" form={form} set={set} multiline /><Field label="Academic year" field="academic_year" form={form} set={set} /><Field label="Start date (YYYY-MM-DD)" field="start_date" form={form} set={set} /><Field label="End date (YYYY-MM-DD)" field="end_date" form={form} set={set} /><Field label="Location" field="location" form={form} set={set} /><Field label="Supervisor name" field="supervisor_name" form={form} set={set} /><Field label="Supervisor email" field="supervisor_email" form={form} set={set} keyboardType="email-address" />
+    <Field label="Internship title" field="title" form={form} set={set} /><Field label="Description" field="description" form={form} set={set} multiline /><Field label="Academic year" field="academic_year" form={form} set={set} /><DateField label="Start date" value={String(form.start_date || '')} onChange={(value) => set('start_date', value)} /><DateField label="End date" value={String(form.end_date || '')} onChange={(value) => set('end_date', value)} /><Field label="Location" field="location" form={form} set={set} /><Field label="Supervisor name" field="supervisor_name" form={form} set={set} /><Field label="Supervisor email" field="supervisor_email" form={form} set={set} keyboardType="email-address" />
   </>;
   return <>
     <Choice label="Pending placement" options={options.placements.filter((item) => item.status === 'pending').map((item) => ({ label: `${item.student_name} · ${item.student_number}`, value: Number(item.placement_id) }))} value={Number(form.placement_id || 0)} onChange={(value) => set('placement_id', Number(value))} />
@@ -175,6 +175,8 @@ function Field({ label, field, form, set, keyboardType, multiline = false }: { l
 function DateField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
   const selectedDate = value ? new Date(`${value}T12:00:00`) : new Date();
+  const minimumDate = new Date();
+  minimumDate.setHours(0, 0, 0, 0);
   const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
   return <View>
@@ -187,6 +189,7 @@ function DateField({ label, value, onChange }: { label: string; value: string; o
       value={selectedDate}
       mode="date"
       display={Platform.OS === 'ios' ? 'compact' : 'default'}
+      minimumDate={minimumDate}
       onValueChange={(_, date) => {
         if (date) onChange(formatDate(date));
         setOpen(false);

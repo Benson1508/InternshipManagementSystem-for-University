@@ -2,8 +2,8 @@
 // admin/supervisors/add_supervisor.php
 // Create a single university supervisor account.
 
-$pageTitle = 'Add University Supervisor';
-$pageSubtitle = 'Create a new supervisor account with a temporary password';
+$pageTitle = 'Add Lecturer';
+$pageSubtitle = 'Create a new lecturer account with a temporary password';
 
 define('REQUIRE_LOGIN', true);
 define('REQUIRE_MAIN_ADMIN', true);
@@ -187,7 +187,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <div class="success-panel">
             <div class="success-icon"></div>
             <div class="success-body">
-                <h2>Supervisor account created</h2>
+                <h2>Lecturer account created</h2>
                 <p>
                     A login account has been created for
                     <strong><?php echo htmlspecialchars($values['title'] . ' ' . $values['full_name']); ?></strong>.
@@ -210,11 +210,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <div class="success-actions">
                     <a href="<?php echo BASE_URL; ?>/admin/supervisors/add_supervisor.php"
                        class="btn btn-primary">
-                         Add Another Supervisor
+                         Add Another Lecturer
                     </a>
                     <a href="<?php echo BASE_URL; ?>/admin/supervisors/list_supervisors.php"
                        class="btn btn-secondary">
-                        View All Supervisors
+                        View All Lecturers
                     </a>
                     <a href="<?php echo BASE_URL; ?>/admin/dashboard.php"
                        class="btn btn-secondary">
@@ -271,7 +271,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
              Page intro
              ============================================ -->
         <div class="page-intro">
-            <h1>Add University Supervisor</h1>
+            <h1>Add Lecturer</h1>
             <p>
                 Create a supervisor account. They will be able to log in with their email and the temporary password
                 you receive after saving, then confirm the supervisions you assign them.
@@ -400,7 +400,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
                 <!-- ============ Info ============ -->
                 <div class="info-note">
-                    <span class="info-icon">ℹ</span>
+                    <span class="info-icon"></span>
                     <div>
                         <strong>A temporary password will be generated automatically.</strong>
                         <p>

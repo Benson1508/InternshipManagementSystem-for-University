@@ -29,6 +29,10 @@ $pageSubtitle = $isMainAdmin
 // ============================================
 $status = isset($_GET['status']) ? trim($_GET['status']) : '';
 $search = isset($_GET['search']) ? trim($_GET['search']) : '';
+$academicYear = isset($_GET['academic_year']) && is_string($_GET['academic_year'])
+    && preg_match('/^\d{4}\/\d{4}$/D', trim($_GET['academic_year']))
+    ? trim($_GET['academic_year'])
+    : '';
 $page   = isset($_GET['page'])   ? max(1, (int)$_GET['page']) : 1;
 if ($isMainAdmin) {
     $status = 'approved';
@@ -53,7 +57,7 @@ $offset  = ($page - 1) * $perPage;
 // ============================================
 // WHERE clause
 // ============================================
-$whereConditions = ["1=1"];
+$whereConditions = ["(e.status IS NULL OR e.status <> 'draft')"];
 $params = [];
 
 if ($facultyScope !== null) {
@@ -67,6 +71,11 @@ if ($facultyScope !== null) {
 if (!empty($status) && in_array($status, ['pending', 'approved', 'rejected'], true)) {
     $whereConditions[] = "e.status = ?";
     $params[] = $status;
+}
+
+if ($academicYear !== '') {
+    $whereConditions[] = 'i.academic_year = ?';
+    $params[] = $academicYear;
 }
 
 if (!empty($search)) {
@@ -86,6 +95,7 @@ $totalEvaluations = dbFetchValue(
     "SELECT COUNT(*) FROM evaluations e
      JOIN students s ON e.student_id = s.student_id
      JOIN employers emp ON e.employer_id = emp.employer_id
+     JOIN internships i ON i.internship_id = e.internship_id
      $whereClause",
     $params
 ) ?: 0;
@@ -186,7 +196,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'pending', 'page' => 1])); ?>"
            class="tab <?php echo $status === 'pending' ? 'active' : ''; ?>">
-            ⏳ Pending
+            Pending
             <span class="tab-count pending"><?php echo $statusCounts['pending']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'approved', 'page' => 1])); ?>"
@@ -230,6 +240,9 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <?php endif; ?>
 
                 <input type="hidden" name="status" value="<?php echo htmlspecialchars($status); ?>">
+                <?php if ($academicYear !== ''): ?>
+                    <input type="hidden" name="academic_year" value="<?php echo htmlspecialchars($academicYear, ENT_QUOTES, 'UTF-8'); ?>">
+                <?php endif; ?>
 
                 <div class="filter-actions">
                     <?php if (!empty($search) || !empty($faculty) || !empty($status)): ?>
@@ -330,19 +343,13 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                             </td>
                             <td>
                                 <div class="score-display">
-                                    <?php $assessmentTotal = industryAssessmentTotal($eval['assessment_scores'] ?? null); ?>
+                                    <?php $assessmentTotal = isset($eval['assessment_total_score']) && $eval['assessment_total_score'] !== null
+                                        ? (float)$eval['assessment_total_score']
+                                        : industryAssessmentTotal($eval['assessment_scores'] ?? null); ?>
                                     <?php if ($assessmentTotal !== null): ?>
-                                        <span class="score-number"><?php echo (int)$assessmentTotal; ?> / 40</span>
+                                        <span class="score-number"><?php echo number_format((float)$assessmentTotal, 2); ?> / 40</span>
                                     <?php else: ?>
                                         <span class="score-number"><?php echo number_format((float)$eval['overall_score'], 1); ?> / 5</span>
-                                        <div class="score-stars">
-                                            <?php
-                                            $scoreRounded = (int)round($eval['overall_score']);
-                                            for ($i = 1; $i <= 5; $i++) {
-                                                echo $i <= $scoreRounded ? '⭐' : '';
-                                            }
-                                            ?>
-                                        </div>
                                     <?php endif; ?>
                                 </div>
                             </td>

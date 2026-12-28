@@ -295,7 +295,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
     <?php if (!$isMainAdmin): ?>
         <div class="alert alert-info">
             <div class="alert-content">
-                <span class="alert-icon">ℹ</span>
+                <span class="alert-icon"></span>
                 <div>
                     <strong>Faculty scope</strong>
                     <p>You can create students in your faculty. Faculty Admin access can only be granted to an existing university supervisor by a Main Admin.</p>
@@ -560,7 +560,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <?php endif; ?>
 
             <div class="info-note">
-                <span class="info-icon">ℹ</span>
+                <span class="info-icon"></span>
                 <div>
                     <strong>A temporary password will be generated automatically.</strong>
                     <p>After clicking "Create User", the password will be shown to you once.

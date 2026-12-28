@@ -6,7 +6,7 @@ $pageTitle = 'Assign Supervisor';
 $pageSubtitle = 'Link a university supervisor to a student internship';
 
 define('REQUIRE_LOGIN', true);
-define('REQUIRE_MAIN_ADMIN', true);
+define('REQUIRE_ADMIN', true);
 
 require_once dirname(__DIR__, 2) . '/config/config.php';
 require_once dirname(__DIR__, 2) . '/config/database.php';
@@ -14,6 +14,8 @@ require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 require_once dirname(__DIR__, 2) . '/includes/notify.php';
+
+$facultyScope = getFacultyScope();
 
 // ============================================
 // Mode detection: editing an existing assignment?
@@ -32,6 +34,12 @@ $existingAssignment = null;
 $existingPeriods    = [];
 
 if ($isEdit) {
+    $assignmentFacultyCondition = $facultyScope !== null ? ' AND s.faculty_id = ?' : '';
+    $assignmentParams = [$assignmentId];
+    if ($facultyScope !== null) {
+        $assignmentParams[] = (int)$facultyScope;
+    }
+
     $existingAssignment = dbFetchOne(
         "SELECT sa.*,
                 us.full_name AS supervisor_name, us.email AS supervisor_email,
@@ -44,8 +52,8 @@ if ($isEdit) {
          JOIN internships i              ON sa.internship_id = i.internship_id
          JOIN students s                 ON i.student_id    = s.student_id
          JOIN employers e                ON i.employer_id   = e.employer_id
-         WHERE sa.assignment_id = ?",
-        [$assignmentId]
+         WHERE sa.assignment_id = ? $assignmentFacultyCondition",
+        $assignmentParams
     );
 
     if (!$existingAssignment) {
@@ -65,17 +73,22 @@ if ($isEdit) {
 // ============================================
 // Load dropdown data — supervisors (active only)
 // ============================================
+$supervisorFacultyCondition = $facultyScope !== null ? ' AND faculty_id = ?' : '';
+$supervisorParams = $facultyScope !== null ? [(int)$facultyScope] : [];
 $supervisors = dbFetchAll(
     "SELECT supervisor_id, user_id, full_name, email, title, department
      FROM university_supervisors
-     WHERE status = 'active'
-     ORDER BY full_name ASC"
+     WHERE status = 'active' $supervisorFacultyCondition
+     ORDER BY full_name ASC",
+    $supervisorParams
 );
 
 // ============================================
 // Load dropdown data — internships without an active assignment,
 //   PLUS the internship of an existing assignment we're editing.
 // ============================================
+$internshipFacultyCondition = $facultyScope !== null ? ' AND s.faculty_id = ?' : '';
+$internshipParams = $facultyScope !== null ? [(int)$facultyScope] : [];
 $internships = dbFetchAll(
     "SELECT i.internship_id, i.title, i.start_date, i.end_date, i.status,
             s.full_name AS student_name, s.student_number, s.course,
@@ -85,8 +98,9 @@ $internships = dbFetchAll(
      FROM internships i
      JOIN students s  ON i.student_id  = s.student_id
      JOIN employers e ON i.employer_id = e.employer_id
-     WHERE i.is_deleted = 0
-     ORDER BY i.created_at DESC"
+     WHERE i.is_deleted = 0 $internshipFacultyCondition
+     ORDER BY i.created_at DESC",
+    $internshipParams
 );
 
 // ============================================
@@ -128,6 +142,14 @@ if ($isEdit) {
     }
 }
 
+$originalDateValues = [
+    'p1_start' => $values['p1_start'],
+    'p1_end' => $values['p1_end'],
+    'p2_start' => $values['p2_start'],
+    'p2_end' => $values['p2_end'],
+];
+$today = date('Y-m-d');
+
 // ============================================
 // Handle POST — save
 // ============================================
@@ -154,9 +176,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($values['supervisor_id'] <= 0) {
             $errors[] = 'Please select a supervisor.';
         } else {
+            $supervisorFacultyCondition = $facultyScope !== null ? ' AND faculty_id = ?' : '';
+            $supervisorParams = [$values['supervisor_id']];
+            if ($facultyScope !== null) {
+                $supervisorParams[] = (int)$facultyScope;
+            }
             $sup = dbFetchOne(
-                "SELECT supervisor_id FROM university_supervisors WHERE supervisor_id = ? AND status = 'active'",
-                [$values['supervisor_id']]
+                "SELECT supervisor_id FROM university_supervisors
+                 WHERE supervisor_id = ? AND status = 'active' $supervisorFacultyCondition",
+                $supervisorParams
             );
             if (!$sup) $errors[] = 'The selected supervisor is not active.';
         }
@@ -164,10 +192,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($values['internship_id'] <= 0) {
             $errors[] = 'Please select an internship.';
         } else {
+            $internshipFacultyCondition = $facultyScope !== null ? ' AND s.faculty_id = ?' : '';
+            $internshipParams = [$values['internship_id']];
+            if ($facultyScope !== null) {
+                $internshipParams[] = (int)$facultyScope;
+            }
             $internship = dbFetchOne(
-                "SELECT internship_id, start_date, end_date
-                 FROM internships WHERE internship_id = ? AND is_deleted = 0",
-                [$values['internship_id']]
+                "SELECT i.internship_id, i.start_date, i.end_date
+                 FROM internships i
+                 JOIN students s ON s.student_id = i.student_id
+                 WHERE i.internship_id = ? AND i.is_deleted = 0 $internshipFacultyCondition",
+                $internshipParams
             );
             if (!$internship) {
                 $errors[] = 'The selected internship does not exist.';
@@ -192,9 +227,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($values['p1_start'] === '' || !validateDate($values['p1_start'])) {
             $errors[] = 'Valid start date is required for the first supervision.';
+        } elseif ($values['p1_start'] !== $originalDateValues['p1_start'] && !validateDateNotInPast($values['p1_start'])) {
+            $errors[] = 'First supervision start date cannot be in the past.';
         }
         if ($values['p1_end'] === '' || !validateDate($values['p1_end'])) {
             $errors[] = 'Valid end date is required for the first supervision.';
+        } elseif ($values['p1_end'] !== $originalDateValues['p1_end'] && !validateDateNotInPast($values['p1_end'])) {
+            $errors[] = 'First supervision end date cannot be in the past.';
         }
         if (!empty($values['p1_start']) && !empty($values['p1_end'])
             && strtotime($values['p1_end']) < strtotime($values['p1_start'])) {
@@ -209,9 +248,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if ($values['p2_start'] === '' || !validateDate($values['p2_start'])) {
                 $errors[] = 'Valid start date is required for the second supervision.';
+            } elseif ($values['p2_start'] !== $originalDateValues['p2_start'] && !validateDateNotInPast($values['p2_start'])) {
+                $errors[] = 'Second supervision start date cannot be in the past.';
             }
             if ($values['p2_end'] === '' || !validateDate($values['p2_end'])) {
                 $errors[] = 'Valid end date is required for the second supervision.';
+            } elseif ($values['p2_end'] !== $originalDateValues['p2_end'] && !validateDateNotInPast($values['p2_end'])) {
+                $errors[] = 'Second supervision end date cannot be in the past.';
             }
             if (!empty($values['p2_start']) && !empty($values['p2_end'])
                 && strtotime($values['p2_end']) < strtotime($values['p2_start'])) {
@@ -344,36 +387,87 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 dbCommit();
 
-                // Notify supervisor on new assignment
-                if (!$isEdit) {
+                $notifyStudent = !$isEdit
+                    || (int)$existingAssignment['supervisor_id'] !== $values['supervisor_id']
+                    || (int)$existingAssignment['internship_id'] !== $values['internship_id'];
+                $studentNotificationDelivery = null;
+                if ($notifyStudent || !$isEdit) {
                     try {
-                        $supUser = dbFetchOne(
-                            "SELECT user_id FROM university_supervisors WHERE supervisor_id = ?",
-                            [$values['supervisor_id']]
+                        $assignmentContacts = dbFetchOne(
+                            "SELECT s.user_id AS student_user_id, student_user.email AS student_email,
+                                    s.full_name AS student_name,
+                                    us.user_id AS supervisor_user_id, us.full_name AS supervisor_name,
+                                    us.phone AS supervisor_phone, us.email AS supervisor_email,
+                                    i.title AS internship_title, e.company_name
+                             FROM supervisor_assignments sa
+                             JOIN internships i ON i.internship_id = sa.internship_id
+                             JOIN students s ON s.student_id = i.student_id
+                             JOIN users student_user ON student_user.user_id = s.user_id
+                             JOIN university_supervisors us ON us.supervisor_id = sa.supervisor_id
+                             JOIN employers e ON e.employer_id = i.employer_id
+                             WHERE sa.assignment_id = ?",
+                            [(int)$savedAssignmentId]
                         );
-                        $student = dbFetchOne(
-                            "SELECT s.full_name AS student_name, e.company_name
-                             FROM internships i
-                             JOIN students s ON i.student_id = s.student_id
-                             JOIN employers e ON i.employer_id = e.employer_id
-                             WHERE i.internship_id = ?",
-                            [$values['internship_id']]
-                        );
-                        if ($supUser && $student && function_exists('notifySupervisorAssigned')) {
+                        if (!$assignmentContacts) {
+                            throw new RuntimeException('Could not load student and supervisor details after assignment.');
+                        }
+
+                        if ($notifyStudent) {
+                            $studentNotificationDelivery = notifyStudentSupervisorAssigned(
+                                (int)$assignmentContacts['student_user_id'],
+                                (string)$assignmentContacts['student_email'],
+                                (string)$assignmentContacts['student_name'],
+                                (string)$assignmentContacts['supervisor_name'],
+                                (string)($assignmentContacts['supervisor_phone'] ?? ''),
+                                (string)$assignmentContacts['supervisor_email'],
+                                (string)$assignmentContacts['internship_title'],
+                                (string)$assignmentContacts['company_name']
+                            );
+                        }
+
+                        if (!$isEdit && function_exists('notifySupervisorAssigned')) {
                             notifySupervisorAssigned(
-                                (int)$supUser['user_id'],
-                                $student['student_name'],
-                                $student['company_name'],
+                                (int)$assignmentContacts['supervisor_user_id'],
+                                $assignmentContacts['student_name'],
+                                $assignmentContacts['company_name'],
                                 $values['p1_start'],
                                 $values['p1_end']
                             );
                         }
-                    } catch (Throwable $e) {
-                        error_log('notifySupervisorAssigned failed: ' . $e->getMessage());
+                    } catch (Throwable $error) {
+                        error_log('Supervisor assignment notification failed: ' . $error->getMessage());
+                        if ($notifyStudent) {
+                            $studentNotificationDelivery = [
+                                'dashboard' => false,
+                                'email_queued' => false,
+                            ];
+                        }
                     }
                 }
 
-                setFlash('success', $isEdit ? 'Assignment updated.' : 'Supervisor assigned successfully.');
+                $flashType = 'success';
+                $flashMessage = $isEdit ? 'Assignment updated.' : 'Supervisor assigned successfully.';
+                if ($notifyStudent) {
+                    if (
+                        $studentNotificationDelivery
+                        && $studentNotificationDelivery['dashboard']
+                        && $studentNotificationDelivery['email_queued']
+                    ) {
+                        $flashMessage .= ' The student was notified on the dashboard and an email was queued.';
+                    } else {
+                        $failedChannels = [];
+                        if (!$studentNotificationDelivery || !$studentNotificationDelivery['dashboard']) {
+                            $failedChannels[] = 'dashboard';
+                        }
+                        if (!$studentNotificationDelivery || !$studentNotificationDelivery['email_queued']) {
+                            $failedChannels[] = 'email';
+                        }
+                        $flashType = 'warning';
+                        $flashMessage .= ' Student notification failed for ' .
+                            implode(' and ', $failedChannels) . '. Check the application logs.';
+                    }
+                }
+                setFlash($flashType, $flashMessage);
                 redirect(BASE_URL . '/admin/supervisors/view_assignment.php?id=' . $savedAssignmentId);
                 exit;
 
@@ -395,8 +489,8 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <a href="<?php echo BASE_URL; ?>/admin/supervisors/view_assignment.php?id=<?php echo (int)$assignmentId; ?>"
            class="back-link">← Back to Assignment</a>
     <?php else: ?>
-        <a href="<?php echo BASE_URL; ?>/admin/supervisors/list_supervisors.php"
-           class="back-link">← Back to Supervisors</a>
+        <a href="<?php echo BASE_URL; ?>/admin/supervisors/list_assignments.php"
+           class="back-link">← Back to Assignments</a>
     <?php endif; ?>
 
     <?php if (!empty($errors)): ?>
@@ -526,6 +620,8 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                             Start Date <span class="required">*</span>
                         </label>
                         <input type="date" id="p1_start" name="p1_start" class="form-control"
+                               min="<?php echo htmlspecialchars($originalDateValues['p1_start'] !== '' && $originalDateValues['p1_start'] < $today && $values['p1_start'] === $originalDateValues['p1_start'] ? $originalDateValues['p1_start'] : $today); ?>"
+                               data-original-value="<?php echo htmlspecialchars($originalDateValues['p1_start']); ?>"
                                value="<?php echo htmlspecialchars($values['p1_start']); ?>" required>
                     </div>
 
@@ -534,6 +630,8 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                             Expected End Date <span class="required">*</span>
                         </label>
                         <input type="date" id="p1_end" name="p1_end" class="form-control"
+                               min="<?php echo htmlspecialchars($originalDateValues['p1_end'] !== '' && $originalDateValues['p1_end'] < $today && $values['p1_end'] === $originalDateValues['p1_end'] ? $originalDateValues['p1_end'] : $today); ?>"
+                               data-original-value="<?php echo htmlspecialchars($originalDateValues['p1_end']); ?>"
                                value="<?php echo htmlspecialchars($values['p1_end']); ?>" required>
                     </div>
                 </div>
@@ -557,12 +655,16 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     <div class="form-group">
                         <label class="form-label" for="p2_start">Start Date</label>
                         <input type="date" id="p2_start" name="p2_start" class="form-control"
+                               min="<?php echo htmlspecialchars($originalDateValues['p2_start'] !== '' && $originalDateValues['p2_start'] < $today && $values['p2_start'] === $originalDateValues['p2_start'] ? $originalDateValues['p2_start'] : $today); ?>"
+                               data-original-value="<?php echo htmlspecialchars($originalDateValues['p2_start']); ?>"
                                value="<?php echo htmlspecialchars($values['p2_start']); ?>">
                     </div>
 
                     <div class="form-group">
                         <label class="form-label" for="p2_end">Expected End Date</label>
                         <input type="date" id="p2_end" name="p2_end" class="form-control"
+                               min="<?php echo htmlspecialchars($originalDateValues['p2_end'] !== '' && $originalDateValues['p2_end'] < $today && $values['p2_end'] === $originalDateValues['p2_end'] ? $originalDateValues['p2_end'] : $today); ?>"
+                               data-original-value="<?php echo htmlspecialchars($originalDateValues['p2_end']); ?>"
                                value="<?php echo htmlspecialchars($values['p2_end']); ?>">
                     </div>
                 </div>
@@ -619,6 +721,27 @@ function autofillPeriods() {
     document.getElementById('p2_start').value = iso(midPlus);
     document.getElementById('p2_end').value   = iso(endDate);
 }
+
+(function () {
+    var today = '<?php echo htmlspecialchars($today, ENT_QUOTES, 'UTF-8'); ?>';
+    document.querySelectorAll('input[type="date"][data-original-value]').forEach(function (input) {
+        var originalDate = input.getAttribute('data-original-value');
+        input.addEventListener('focus', function () {
+            input.min = today;
+        });
+        input.addEventListener('input', function () {
+            input.min = today;
+        });
+        input.addEventListener('change', function () {
+            input.min = today;
+        });
+        input.addEventListener('blur', function () {
+            if (originalDate && originalDate < today && input.value === originalDate) {
+                input.min = originalDate;
+            }
+        });
+    });
+})();
 </script>
 
 <style>

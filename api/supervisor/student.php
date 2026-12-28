@@ -55,7 +55,9 @@ $student['periods'] = dbFetchAll(
     [(int)$student['assignment_id']]
 );
 foreach ($student['periods'] as &$period) {
-    $period['is_expired'] = isSupervisionPeriodExpired($period['expected_end_date']);
+    $period['is_expired'] = $period['status'] === 'inactive'
+        || isSupervisionPeriodExpired($period['expected_end_date']);
+    $period['has_started'] = hasSupervisionPeriodStarted($period['start_date']);
 }
 unset($period);
 

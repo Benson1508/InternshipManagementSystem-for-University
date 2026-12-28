@@ -10,17 +10,18 @@ define('REQUIRE_LOGIN', true);
 define('REQUIRE_MAIN_ADMIN', true);
 
 // Include configuration and functions
-require_once dirname(__DIR__) . '/config/config.php';
-require_once dirname(__DIR__) . '/config/database.php';
-require_once dirname(__DIR__) . '/includes/functions.php';
-require_once dirname(__DIR__) . '/includes/auth_check.php';
+require_once dirname(__DIR__, 2) . '/config/config.php';
+require_once dirname(__DIR__, 2) . '/config/database.php';
+require_once dirname(__DIR__, 2) . '/includes/functions.php';
+require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
+require_once dirname(__DIR__, 2) . '/includes/attendance.php';
 
 // Get employer ID from URL
 $employerId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 
 if ($employerId <= 0) {
     setFlash('error', 'Invalid employer ID.');
-    redirect(BASE_URL . '/public/admin/employers/list_employers.php');
+    redirect(BASE_URL . '/admin/employers/list_employers.php');
 }
 
 // Get employer details
@@ -34,15 +35,103 @@ $employer = dbFetchOne(
 
 if (!$employer) {
     setFlash('error', 'Employer not found.');
-    redirect(BASE_URL . '/public/admin/employers/list_employers.php');
+    redirect(BASE_URL . '/admin/employers/list_employers.php');
 }
 
 // Initialize variables
 $errors = [];
 $success = false;
+$employerLocationSchemaReady = attendanceEmployerLocationColumnsExist();
+$latitudeInput = is_scalar($_POST['latitude'] ?? null)
+    ? trim((string)$_POST['latitude'])
+    : (string)($employer['latitude'] ?? '');
+$longitudeInput = is_scalar($_POST['longitude'] ?? null)
+    ? trim((string)$_POST['longitude'])
+    : (string)($employer['longitude'] ?? '');
+$radiusInput = is_scalar($_POST['allowed_radius_m'] ?? null)
+    ? trim((string)$_POST['allowed_radius_m'])
+    : (string)($employer['allowed_radius_m'] ?? '200');
 
-// Process form submission
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// Review profile verification separately from account/profile edits.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'review_profile') {
+    $decision = is_string($_POST['verification_status'] ?? null) ? $_POST['verification_status'] : '';
+    $reason = is_string($_POST['profile_review_reason'] ?? null) ? trim($_POST['profile_review_reason']) : '';
+
+    if (!validateCsrf()) {
+        setFlash('error', 'Security validation failed. Please try again.');
+    } elseif (($employer['profile_verification_status'] ?? 'unverified') !== 'pending') {
+        setFlash('error', 'Only a pending company profile can be reviewed.');
+    } elseif (!in_array($decision, ['verified', 'rejected'], true)) {
+        setFlash('error', 'Choose a valid verification decision.');
+    } elseif ($decision === 'rejected' && $reason === '') {
+        setFlash('error', 'Provide feedback when requesting profile changes.');
+    } elseif (strlen($reason) > 5000) {
+        setFlash('error', 'Review feedback must be 5,000 characters or fewer.');
+    } else {
+        try {
+            dbBeginTransaction();
+            $reviewStatement = db()->prepare(
+                'UPDATE employers
+                 SET profile_verification_status = ?, profile_reviewed_by = ?,
+                     profile_reviewed_at = ?, profile_review_reason = ?
+                 WHERE employer_id = ? AND profile_verification_status = ?'
+            );
+            $reviewStatement->execute([
+                $decision,
+                (int)$_SESSION['user_id'],
+                date('Y-m-d H:i:s'),
+                $decision === 'rejected' ? $reason : null,
+                $employerId,
+                'pending',
+            ]);
+            if ($reviewStatement->rowCount() !== 1) {
+                throw new RuntimeException('This profile was reviewed by another administrator.');
+            }
+            logAction(
+                (int)$_SESSION['user_id'],
+                $decision === 'verified' ? 'verified_employer_profile' : 'requested_employer_profile_changes',
+                'employer',
+                $employerId,
+                $decision === 'rejected' ? $reason : 'Verified company profile for ' . $employer['company_name']
+            );
+            if (!dbCommit()) {
+                throw new RuntimeException('Failed to save profile verification decision.');
+            }
+
+            $notificationId = false;
+            try {
+                $notificationId = createNotification(
+                    (int)$employer['user_id'],
+                    $decision === 'verified'
+                        ? 'Your company profile has been verified.'
+                        : 'Your company profile needs changes before it can be verified. Feedback: ' . $reason,
+                    BASE_URL . '/employer/profile.php'
+                );
+            } catch (Exception $notificationException) {
+                error_log('Employer profile review notification failed: ' . $notificationException->getMessage());
+            }
+            if (!$notificationId) {
+                error_log('Employer profile review notification failed for employer #' . $employerId);
+                setFlash('warning', 'The review decision was saved, but the employer could not be notified.');
+            } else {
+                setFlash('success', $decision === 'verified'
+                    ? 'Company profile verified.'
+                    : 'Profile feedback sent to the employer.');
+            }
+            redirect(BASE_URL . '/admin/employers/edit_employer.php?id=' . $employerId);
+            exit;
+        } catch (Exception $exception) {
+            if (db()->getConnection()->inTransaction()) {
+                dbRollback();
+            }
+            error_log('Employer profile review failed: ' . $exception->getMessage());
+            setFlash('error', 'An error occurred while reviewing this company profile.');
+        }
+    }
+}
+
+// Process employer account/profile edits.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'review_profile') {
     // Validate CSRF token
     if (!validateCsrf()) {
         $errors[] = 'Security validation failed. Please try again.';
@@ -59,6 +148,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $address = trim($_POST['address'] ?? '');
         $consent_listed = isset($_POST['consent_listed']) ? 1 : 0;
         $user_status = $_POST['user_status'] ?? 'active';
+        $attendanceLocation = null;
+        if ($employerLocationSchemaReady) {
+            try {
+                $attendanceLocation = normalizeEmployerAttendanceLocation(
+                    $_POST['latitude'] ?? '',
+                    $_POST['longitude'] ?? '',
+                    $_POST['allowed_radius_m'] ?? ''
+                );
+            } catch (InvalidArgumentException $exception) {
+                $errors[] = $exception->getMessage();
+            }
+        }
         
         // Validation
         if (empty($company_name)) {
@@ -134,6 +235,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'address' => $address ?: null,
                     'consent_listed' => $consent_listed
                 ];
+                if ($attendanceLocation !== null) {
+                    $employerUpdateData = array_merge($employerUpdateData, $attendanceLocation);
+                }
                 
                 dbUpdate(
                     'employers',
@@ -187,8 +291,11 @@ $statusOptions = [
     'disabled' => 'Disabled'
 ];
 
+$extraHeadHtml = $employerLocationSchemaReady
+    ? '<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">'
+    : '';
 // Include header
-require_once dirname(__DIR__) . '/includes/header.php';
+require_once dirname(__DIR__, 2) . '/includes/header.php';
 ?>
 
 <!-- ============================================ -->
@@ -223,11 +330,11 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <strong>Employer updated successfully!</strong>
                     <p>The employer information has been updated.</p>
                     <div class="alert-actions">
-                        <a href="<?php echo BASE_URL; ?>/public/admin/employers/view_employer.php?id=<?php echo $employerId; ?>" 
+                        <a href="<?php echo BASE_URL; ?>/admin/users/view_user.php?id=<?php echo (int)$employer['user_id']; ?>"
                            class="btn btn-primary btn-sm">
                             View Employer
                         </a>
-                        <a href="<?php echo BASE_URL; ?>/public/admin/employers/list_employers.php" 
+                        <a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php"
                            class="btn btn-secondary btn-sm">
                             View All Employers
                         </a>
@@ -386,6 +493,34 @@ require_once dirname(__DIR__) . '/includes/header.php';
                           rows="2"
                           placeholder="Street, City, Country"><?php echo htmlspecialchars($employer['address'] ?? ''); ?></textarea>
             </div>
+
+            <?php if ($employerLocationSchemaReady): ?>
+                <div class="form-group employer-attendance-location">
+                    <h3>Attendance location (optional)</h3>
+                    <p>Search for the company to set its attendance point automatically, or click the map to choose a point. Leave coordinates blank if no attendance location is configured.</p>
+                    <div class="location-search-actions">
+                        <button class="btn btn-secondary" type="button" id="employer-location-search">Search company location</button>
+                        <small>Search sends the company name and address to OpenStreetMap's location search service.</small>
+                    </div>
+                    <div id="employer-location-search-results" class="location-search-results" aria-live="polite"></div>
+                    <div id="employer-location-map" role="application" aria-label="Map picker for employer attendance location" style="height: 320px; width: 100%; border: 1px solid #E3E9F0; border-radius: 8px;"></div>
+                    <p id="employer-location-map-status" role="status">Choose a point on the map or enter coordinates below.</p>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label" for="latitude">Latitude</label>
+                            <input class="form-control" type="number" id="latitude" name="latitude" min="-90" max="90" step="any" value="<?php echo htmlspecialchars($latitudeInput); ?>">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="longitude">Longitude</label>
+                            <input class="form-control" type="number" id="longitude" name="longitude" min="-180" max="180" step="any" value="<?php echo htmlspecialchars($longitudeInput); ?>">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="allowed_radius_m">Allowed radius (metres)</label>
+                            <input class="form-control" type="number" id="allowed_radius_m" name="allowed_radius_m" min="1" max="5000" step="1" value="<?php echo htmlspecialchars($radiusInput); ?>">
+                        </div>
+                    </div>
+                </div>
+            <?php endif; ?>
             
             <div class="form-row">
                 <!-- Consent Listed -->
@@ -448,7 +583,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <button type="submit" class="btn btn-primary">
                     <span class="btn-icon"></span> Save Changes
                 </button>
-                <a href="<?php echo BASE_URL; ?>/public/admin/employers/view_employer.php?id=<?php echo $employerId; ?>" class="btn btn-secondary">
+                <a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php" class="btn btn-secondary">
                     Cancel
                 </a>
             </div>
@@ -456,10 +591,47 @@ require_once dirname(__DIR__) . '/includes/header.php';
     </div>
 </div>
 
+<?php if (($employer['profile_verification_status'] ?? 'unverified') === 'pending'): ?>
+    <div class="card employer-verification-review">
+        <div class="card-header">
+            <h3 class="card-title">Company profile verification</h3>
+            <span class="status-badge pending">Awaiting review</span>
+        </div>
+        <div class="verification-profile-summary">
+            <p><strong>Industry:</strong> <?php echo htmlspecialchars($employer['industry'] ?? ''); ?></p>
+            <p><strong>Website:</strong>
+                <?php if (!empty($employer['website'])): ?>
+                    <a href="<?php echo htmlspecialchars($employer['website']); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($employer['website']); ?></a>
+                <?php else: ?>Not provided<?php endif; ?>
+            </p>
+            <p><strong>Address:</strong> <?php echo htmlspecialchars($employer['address'] ?? 'Not provided'); ?></p>
+            <p><strong>Description:</strong><br><?php echo nl2br(htmlspecialchars($employer['company_description'] ?? 'Not provided')); ?></p>
+        </div>
+        <form method="POST" class="verification-review-form">
+            <?php echo csrfField(); ?>
+            <input type="hidden" name="action" value="review_profile">
+            <label class="form-label" for="verification_status">Decision</label>
+            <select class="form-control" id="verification_status" name="verification_status" required>
+                <option value="verified">Verify profile</option>
+                <option value="rejected">Request changes</option>
+            </select>
+            <label class="form-label" for="profile_review_reason">Feedback (required when requesting changes)</label>
+            <textarea class="form-control" id="profile_review_reason" name="profile_review_reason" rows="4" maxlength="5000"></textarea>
+            <div class="form-actions">
+                <button class="btn btn-primary" type="submit">Save review decision</button>
+            </div>
+        </form>
+    </div>
+<?php endif; ?>
+
 <!-- ============================================ -->
 <!-- STYLES -->
 <!-- ============================================ -->
 <style>
+    .employer-verification-review { max-width: 900px; margin: 20px auto; }
+    .verification-profile-summary { padding: 18px 22px 4px; color: var(--primary-text); }
+    .verification-profile-summary p { margin: 0 0 10px; }
+    .verification-review-form { display: grid; gap: 10px; padding: 16px 22px 22px; }
     /* ==========================================
        EDIT EMPLOYER PAGE
        ========================================== */
@@ -482,6 +654,17 @@ require_once dirname(__DIR__) . '/includes/header.php';
         grid-template-columns: 1fr 1fr;
         gap: 16px;
     }
+
+    .location-search-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .location-search-actions small { color: var(--secondary-text); }
+    .location-search-results { display: grid; gap: 6px; margin-bottom: 12px; }
+    .location-search-result { justify-content: flex-start; text-align: left; white-space: normal; }
     
     .form-group {
         display: flex;
@@ -805,7 +988,7 @@ function resetPassword(userId, employerId) {
     }
     
     var resultDiv = document.getElementById('resetPasswordResult');
-    resultDiv.innerHTML = '<div class="alert alert-info">⏳ Generating new password...</div>';
+    resultDiv.innerHTML = '<div class="alert alert-info">Generating new password...</div>';
     
     // Disable the button
     var btn = document.querySelector('.reset-password-section .btn');
@@ -814,7 +997,7 @@ function resetPassword(userId, employerId) {
     
     // AJAX request
     var xhr = new XMLHttpRequest();
-    xhr.open('POST', '<?php echo BASE_URL; ?>/public/admin/employers/ajax_reset_password.php', true);
+    xhr.open('POST', '<?php echo BASE_URL; ?>/admin/users/ajax_reset_password.php', true);
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.onload = function() {
         btn.disabled = false;
@@ -885,7 +1068,12 @@ function copyPassword(password) {
 }
 </script>
 
+<?php if ($employerLocationSchemaReady): ?>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+    <script src="<?php echo htmlspecialchars(ASSETS_URL . '/js/employer-location-picker.js'); ?>"></script>
+<?php endif; ?>
+
 <?php
 // Include footer
-require_once dirname(__DIR__) . '/includes/footer.php';
+require_once dirname(__DIR__, 2) . '/includes/footer.php';
 ?>

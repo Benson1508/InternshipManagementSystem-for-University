@@ -14,6 +14,7 @@ require_once dirname(__DIR__) . '/config/config.php';
 require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/includes/functions.php';
 require_once dirname(__DIR__) . '/includes/auth_check.php';
+require_once dirname(__DIR__) . '/includes/internship_periods.php';
 
 // Get student details
 $student = dbFetchOne(
@@ -30,20 +31,35 @@ if (!$student) {
 
 $studentId = $student['student_id'];
 
+$currentPeriod = getCurrentInternshipPeriod();
+$today = date('Y-m-d');
+$sharedPeriodStarted = $currentPeriod
+    && !empty($currentPeriod['started_at'])
+    && isset($currentPeriod['start_date'], $currentPeriod['end_date'])
+    && validateDate($currentPeriod['start_date'])
+    && validateDate($currentPeriod['end_date'])
+    && $currentPeriod['start_date'] <= $today
+    && $currentPeriod['end_date'] >= $today;
+$internshipAvailabilityCondition = $sharedPeriodStarted
+    ? "(i.status IN ('in_progress', 'active', 'approved')
+        OR (i.status = 'pending' AND i.start_date <= CURDATE() AND i.end_date >= CURDATE()))"
+    : "i.status IN ('in_progress', 'active', 'approved')";
+
 // Get active internships for the student
 $internships = dbFetchAll(
     "SELECT i.internship_id, i.title, i.start_date, i.end_date, 
-            e.company_name, i.supervisor_name,
-            (SELECT COUNT(*) FROM internship_reports r WHERE r.internship_id = i.internship_id) as report_count
+            e.company_name, i.supervisor_name
      FROM internships i
      JOIN employers e ON i.employer_id = e.employer_id
-     WHERE i.student_id = ? AND i.status IN ('in_progress', 'active', 'approved') AND i.is_deleted = 0
-     ORDER BY i.start_date ASC",
+     WHERE i.student_id = ? AND {$internshipAvailabilityCondition} AND i.is_deleted = 0
+     ORDER BY (i.start_date <= CURDATE() AND i.end_date >= CURDATE()) DESC,
+              i.start_date DESC, i.internship_id DESC",
     [$studentId]
 );
 
 // Flag to track whether student has eligible internships
-$hasActiveInternship = !empty($internships);
+$activeInternship = $internships[0] ?? null;
+$hasActiveInternship = $activeInternship !== null;
 
 // Initialize variables
 $errors = [];
@@ -56,15 +72,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $hasActiveInternship) {
         $errors[] = 'Security validation failed. Please try again.';
     } else {
         // Get form data
-        $internship_id = isset($_POST['internship_id']) ? (int)$_POST['internship_id'] : 0;
+        $internship_id = (int)$activeInternship['internship_id'];
         $title = trim($_POST['title'] ?? '');
         $report_type = trim($_POST['report_type'] ?? '');
         
         // Validation
-        if (empty($internship_id)) {
-            $errors[] = 'Please select an internship.';
-        }
-        
         if (empty($title)) {
             $errors[] = 'Report title is required.';
         } elseif (strlen($title) < 5) {
@@ -78,8 +90,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $hasActiveInternship) {
         // Check if internship belongs to student
         if (empty($errors)) {
             $verify = dbFetchOne(
-                "SELECT internship_id FROM internships 
-                 WHERE internship_id = ? AND student_id = ? AND status IN ('in_progress', 'active', 'approved') AND is_deleted = 0",
+                "SELECT i.internship_id FROM internships i
+                 WHERE i.internship_id = ? AND i.student_id = ?
+                   AND {$internshipAvailabilityCondition}
+                   AND i.is_deleted = 0",
                 [$internship_id, $studentId]
             );
             if (!$verify) {
@@ -235,20 +249,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
             
             <div class="form-row">
                 <div class="form-group">
-                    <label class="form-label" for="internship_id">
-                        Select Internship <span class="required">*</span>
-                    </label>
-                    <select id="internship_id" name="internship_id" class="form-control" required>
-                        <option value="">Select an internship...</option>
-                        <?php foreach ($internships as $internship): ?>
-                            <option value="<?php echo $internship['internship_id']; ?>" 
-                                    <?php echo (isset($_POST['internship_id']) && $_POST['internship_id'] == $internship['internship_id']) ? 'selected' : ''; ?>>
-                                <?php echo htmlspecialchars($internship['title']); ?> 
-                                - <?php echo htmlspecialchars($internship['company_name']); ?>
-                                (<?php echo $internship['report_count']; ?> reports submitted)
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
+                    <div class="form-label">Current Internship</div>
+                    <div class="form-control" role="status" style="height:auto;min-height:44px;">
+                        <?php echo htmlspecialchars($activeInternship['title'], ENT_QUOTES, 'UTF-8'); ?>
+                        — <?php echo htmlspecialchars($activeInternship['company_name'], ENT_QUOTES, 'UTF-8'); ?>
+                    </div>
+                    <div class="form-hint">Your report will be linked to this internship automatically.</div>
                 </div>
                 
                 <div class="form-group">
@@ -317,7 +323,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
     <?php endif; ?>
     
     <div class="info-card">
-        <div class="info-icon">ℹ</div>
+        <div class="info-icon"></div>
         <div class="info-content">
             <h4>About Report Submission</h4>
             <ul>

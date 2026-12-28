@@ -6,7 +6,7 @@ $pageTitle = 'Automatic Supervisor Assignment';
 $pageSubtitle = 'Balance eligible internships across available supervisors';
 
 define('REQUIRE_LOGIN', true);
-define('REQUIRE_MAIN_ADMIN', true);
+define('REQUIRE_ADMIN', true);
 
 require_once dirname(__DIR__, 2) . '/config/config.php';
 require_once dirname(__DIR__, 2) . '/config/database.php';
@@ -18,6 +18,11 @@ require_once dirname(__DIR__, 2) . '/includes/notify.php';
 $facultyScope = getFacultyScope();
 $facultyCondition = $facultyScope !== null ? ' AND s.faculty_id = ?' : '';
 $facultyParams = $facultyScope !== null ? [(int)$facultyScope] : [];
+$supervisorFacultyCondition = $facultyScope !== null ? ' AND us.faculty_id = ?' : '';
+$supervisorFacultyParams = $facultyScope !== null ? [(int)$facultyScope] : [];
+if ($facultyScope !== null) {
+    $pageSubtitle = 'Assign unassigned internships to active supervisors in your faculty';
+}
 
 $eligibleCount = (int)(dbFetchValue(
     "SELECT COUNT(*)
@@ -43,7 +48,8 @@ $activeSupervisorCount = (int)(dbFetchValue(
      JOIN users supervisor_user ON supervisor_user.user_id = us.user_id
      WHERE us.status = 'active'
        AND supervisor_user.status = 'active'
-       AND supervisor_user.is_deleted = 0"
+       AND supervisor_user.is_deleted = 0" . $supervisorFacultyCondition,
+    $supervisorFacultyParams
 ) ?: 0);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -54,6 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $assignedCount = 0;
     $unmatchedCount = 0;
+    $lastSavedAssignmentId = null;
     $notifications = [];
     $transactionStarted = false;
 
@@ -63,7 +70,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $internships = dbFetchAll(
             "SELECT i.internship_id, i.title, i.start_date, i.end_date,
-                    i.academic_year, s.full_name AS student_name,
+                    i.academic_year, s.user_id AS student_user_id,
+                    student_user.email AS student_email, s.full_name AS student_name,
                     s.faculty_id AS student_faculty_id, e.company_name
              FROM internships i
              JOIN students s ON s.student_id = i.student_id
@@ -86,13 +94,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $supervisors = dbFetchAll(
             "SELECT us.supervisor_id, us.user_id, us.faculty_id,
-                    us.full_name, us.title
+                    us.full_name, us.title, us.phone, us.email
              FROM university_supervisors us
              JOIN users supervisor_user ON supervisor_user.user_id = us.user_id
              WHERE us.status = 'active'
                AND supervisor_user.status = 'active'
                AND supervisor_user.is_deleted = 0
-             ORDER BY us.supervisor_id"
+               " . $supervisorFacultyCondition . "
+             ORDER BY us.supervisor_id",
+            $supervisorFacultyParams
         );
 
         if (!$internships) {
@@ -104,7 +114,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!$supervisors) {
             dbRollback();
-            setFlash('error', 'No active supervisors are available. Activate or add a supervisor first.');
+            setFlash(
+                'error',
+                $facultyScope !== null
+                    ? 'No active supervisors are available in your faculty. Activate or add one first.'
+                    : 'No active supervisors are available. Activate or add a supervisor first.'
+            );
             redirect(BASE_URL . '/admin/supervisors/list_assignments.php');
             exit;
         }
@@ -151,7 +166,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $facultyMatchedSupervisors = [];
             foreach ($supervisors as $supervisor) {
                 $supervisorFacultyId = (int)($supervisor['faculty_id'] ?? 0);
-                if ($studentFacultyId === 0 || $supervisorFacultyId === 0 || $studentFacultyId === $supervisorFacultyId) {
+                if ($facultyScope !== null) {
+                    if ($supervisorFacultyId === (int)$facultyScope && $studentFacultyId === (int)$facultyScope) {
+                        $facultyMatchedSupervisors[] = $supervisor;
+                    }
+                } elseif ($studentFacultyId === 0 || $supervisorFacultyId === 0 || $studentFacultyId === $supervisorFacultyId) {
                     $facultyMatchedSupervisors[] = $supervisor;
                 }
             }
@@ -195,6 +214,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$savedAssignmentId) {
                 throw new RuntimeException('Failed to save a supervisor assignment.');
             }
+            $lastSavedAssignmentId = (int)$savedAssignmentId;
 
             dbInsert('supervision_periods', [
                 'assignment_id' => $savedAssignmentId,
@@ -218,24 +238,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $assignedCount++;
             $notifications[] = [
                 'user_id' => (int)$selectedSupervisor['user_id'],
+                'supervisor_name' => $selectedSupervisor['full_name'],
+                'supervisor_phone' => $selectedSupervisor['phone'],
+                'supervisor_email' => $selectedSupervisor['email'],
+                'student_user_id' => (int)$internship['student_user_id'],
+                'student_email' => $internship['student_email'],
                 'student_name' => $internship['student_name'],
+                'internship_title' => $internship['title'],
                 'company_name' => $internship['company_name'],
                 'start_date' => $internship['start_date'],
                 'end_date' => $internship['end_date'],
             ];
         }
 
-        logAction(
-            (int)$_SESSION['user_id'],
-            'automatically_assigned_supervisors',
-            'supervisor_assignment',
-            null,
-            "Created {$assignedCount} supervisor assignments; {$unmatchedCount} internships could not be matched."
-        );
+        if ($lastSavedAssignmentId !== null) {
+            logAction(
+                (int)$_SESSION['user_id'],
+                'automatically_assigned_supervisors',
+                'supervisor_assignment',
+                $lastSavedAssignmentId,
+                "Created {$assignedCount} supervisor assignments; {$unmatchedCount} internships could not be matched."
+            );
+        }
 
         dbCommit();
         $transactionStarted = false;
 
+        $studentDashboardNotificationFailures = 0;
+        $studentEmailQueueFailures = 0;
         foreach ($notifications as $notification) {
             try {
                 notifySupervisorAssigned(
@@ -248,6 +278,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } catch (Throwable $e) {
                 error_log('Automatic supervisor assignment notification failed: ' . $e->getMessage());
             }
+
+            $delivery = notifyStudentSupervisorAssigned(
+                $notification['student_user_id'],
+                (string)$notification['student_email'],
+                $notification['student_name'],
+                $notification['supervisor_name'],
+                (string)($notification['supervisor_phone'] ?? ''),
+                $notification['supervisor_email'],
+                $notification['internship_title'],
+                $notification['company_name']
+            );
+            if (!$delivery['dashboard']) {
+                $studentDashboardNotificationFailures++;
+            }
+            if (!$delivery['email_queued']) {
+                $studentEmailQueueFailures++;
+            }
         }
 
         if ($assignedCount > 0) {
@@ -255,7 +302,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($unmatchedCount > 0) {
                 $message .= " {$unmatchedCount} internship" . ($unmatchedCount === 1 ? ' was' : 's were') . ' left unassigned because no eligible supervisor was available.';
             }
-            setFlash('success', $message);
+            if ($studentDashboardNotificationFailures > 0) {
+                $message .= " {$studentDashboardNotificationFailures} student dashboard notification" .
+                    ($studentDashboardNotificationFailures === 1 ? ' could' : 's could') . ' not be saved.';
+            }
+            if ($studentEmailQueueFailures > 0) {
+                $message .= " {$studentEmailQueueFailures} student email" .
+                    ($studentEmailQueueFailures === 1 ? ' could' : 's could') . ' not be queued.';
+            }
+            setFlash(
+                $studentDashboardNotificationFailures > 0 || $studentEmailQueueFailures > 0 ? 'warning' : 'success',
+                $message
+            );
         } else {
             setFlash('warning', 'No assignments were created. No eligible supervisor was available for the unassigned internships.');
         }
@@ -285,13 +343,17 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </div>
         <div class="card-body">
             <p class="intro">
-                The system will randomly order eligible internships, then assign each to an active supervisor
-                with the fewest active assignments.
+                The system will randomly order eligible internships<?php echo $facultyScope !== null ? ' in your faculty' : ''; ?>,
+                then assign each to an active supervisor with the fewest active assignments.
             </p>
             <ul class="allocation-rules">
                 <li>Only active students with pending or in-progress internships and no active supervisor assignment are included.</li>
                 <li>Completed internships and existing assignments are left unchanged.</li>
-                <li>When both the student and supervisor have a faculty, they must match. If either faculty is unspecified, any active supervisor may be selected.</li>
+                <?php if ($facultyScope !== null): ?>
+                    <li>Only active supervisors belonging to your faculty are eligible.</li>
+                <?php else: ?>
+                    <li>When both the student and supervisor have a faculty, they must match. If either faculty is unspecified, any active supervisor may be selected.</li>
+                <?php endif; ?>
                 <li>Internships are distributed to balance each supervisor’s total active workload.</li>
                 <li>A first supervision period is created using the internship start and end dates.</li>
                 <li>You can change a supervisor later by editing the assignment in the assignments list.</li>
@@ -299,13 +361,15 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
             <div class="allocation-counts">
                 <div><strong><?php echo $eligibleCount; ?></strong><span>Eligible internships</span></div>
-                <div><strong><?php echo $activeSupervisorCount; ?></strong><span>Active supervisors</span></div>
+                <div><strong><?php echo $activeSupervisorCount; ?></strong><span><?php echo $facultyScope !== null ? 'Active supervisors in your faculty' : 'Active supervisors'; ?></span></div>
             </div>
 
             <?php if ($eligibleCount === 0): ?>
                 <div class="notice">There are no unassigned pending or in-progress internships available to assign.</div>
             <?php elseif ($activeSupervisorCount === 0): ?>
-                <div class="notice error">There are no active supervisors available. Activate or add a supervisor before continuing.</div>
+                <div class="notice error"><?php echo $facultyScope !== null
+                    ? 'There are no active supervisors in your faculty. Activate or add one before continuing.'
+                    : 'There are no active supervisors available. Activate or add a supervisor before continuing.'; ?></div>
             <?php else: ?>
                 <form method="POST" action="">
                     <?php echo csrfField(); ?>

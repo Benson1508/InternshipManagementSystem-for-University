@@ -10,6 +10,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/university_evaluations.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 if (!universityEvaluationTableExists()) {
     setFlash('warning', 'University supervisor evaluations are not enabled yet. Import database/20261029_university_supervisor_evaluations.sql, then reload this page.');
@@ -27,6 +28,7 @@ if ($evaluationId <= 0) {
 }
 
 $where = 'ue.evaluation_id = ?';
+$where .= " AND ue.status <> 'draft'";
 $params = [$evaluationId];
 if ($facultyScope !== null) {
     $where .= ' AND ue.faculty_id = ?';
@@ -43,6 +45,7 @@ $evaluation = dbFetchOne(
             i.title AS internship_title, i.location, e.company_name,
             us.full_name AS supervisor_name, us.title AS supervisor_title,
             us.phone AS supervisor_phone, us.email AS supervisor_email,
+            us.user_id AS supervisor_user_id,
             reviewer.email AS reviewer_email
      FROM university_supervisor_evaluations ue
      JOIN students s ON s.student_id = ue.student_id
@@ -62,6 +65,21 @@ if (!$evaluation) {
 }
 
 $errors = [];
+$formRevision = evaluationFormGetById(
+    'university_supervisor',
+    $evaluation['form_template_id'] ?? null
+);
+$criteria = universityEvaluationCriteria($formRevision['template']);
+$savedResponses = !empty($evaluation['form_responses_json'])
+    ? json_decode((string)$evaluation['form_responses_json'], true, 512, JSON_THROW_ON_ERROR)
+    : [];
+if (!is_array($savedResponses)) {
+    throw new RuntimeException('The saved evaluation responses are invalid.');
+}
+$legacyCriteriaById = [];
+foreach (universityEvaluationCriteria() as $legacyCriterion) {
+    $legacyCriteriaById[$legacyCriterion['key']] = $legacyCriterion;
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($isMainAdmin) {
         setFlash('error', 'Only a faculty administrator can review this evaluation.');
@@ -121,6 +139,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
             dbCommit();
 
+            if ($action === 'rejected') {
+                $roundName = (int)$evaluation['supervision_number'] === 1
+                    ? 'First supervision'
+                    : 'Second supervision';
+                $message = $roundName . ' evaluation for ' . $evaluation['student_name']
+                    . ' was returned for revision. Open it to review faculty feedback.';
+                $evaluationUrl = BASE_URL . '/supervisor/evaluate_student.php?internship_id='
+                    . (int)$evaluation['internship_id'] . '&supervision_number='
+                    . (int)$evaluation['supervision_number'];
+                try {
+                    if (!createNotification((int)$evaluation['supervisor_user_id'], $message, $evaluationUrl)) {
+                        error_log('Unable to notify supervisor about returned evaluation #' . $evaluationId . '.');
+                    }
+                } catch (Throwable $notificationError) {
+                    error_log('Supervisor evaluation notification failed for evaluation #' . $evaluationId . ': '
+                        . $notificationError->getMessage());
+                }
+            }
+
             setFlash(
                 $action === 'approved' ? 'success' : 'warning',
                 $action === 'approved'
@@ -150,10 +187,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
     <div class="card">
         <div class="card-header">
-            <h2 class="card-title">Internship Supervision Score Sheet</h2>
+            <h2 class="card-title"><?php echo htmlspecialchars($formRevision['template']['title']); ?></h2>
             <span class="badge"><?php echo htmlspecialchars(ucfirst($evaluation['status'])); ?></span>
         </div>
         <div class="card-body">
+            <p><?php echo htmlspecialchars($formRevision['template']['instructions']); ?></p>
             <div class="info-grid">
                 <div><strong>University supervisor:</strong> <?php echo htmlspecialchars(trim(($evaluation['supervisor_title'] ?? '') . ' ' . $evaluation['supervisor_name'])); ?></div>
                 <div><strong>Supervisor telephone:</strong> <?php echo htmlspecialchars($evaluation['supervisor_phone'] ?? 'Not provided'); ?></div>
@@ -185,14 +223,26 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <?php endforeach; ?>
 
             <div class="score-list">
-                <?php foreach (universityEvaluationCriteria() as $criterion): ?>
+                <?php foreach ($criteria as $criterion):
+                    $id = $criterion['id'];
+                    $response = $savedResponses[$id] ?? [];
+                    $legacyCriterion = $legacyCriteriaById[$id] ?? null;
+                    $score = is_array($response) && array_key_exists('score', $response)
+                        ? $response['score']
+                        : ($legacyCriterion !== null ? ($evaluation[$legacyCriterion['score_column']] ?? 0) : 0);
+                    $remark = is_array($response) && array_key_exists('remark', $response)
+                        ? $response['remark']
+                        : ($legacyCriterion !== null ? ($evaluation[$legacyCriterion['remark_column']] ?? '') : '');
+                    $maximum = $criterion['max_marks'] ?? $criterion['maximum'] ?? 0;
+                    $description = $criterion['description'] ?? $criterion['example'] ?? '';
+                ?>
                     <section class="score-item">
                         <div>
                             <strong><?php echo htmlspecialchars($criterion['label']); ?></strong>
-                            <p><?php echo htmlspecialchars($criterion['example']); ?></p>
+                            <?php if ($description !== ''): ?><p><?php echo htmlspecialchars($description); ?></p><?php endif; ?>
                         </div>
-                        <strong><?php echo (int)$evaluation[$criterion['score_column']]; ?> / <?php echo (int)$criterion['maximum']; ?></strong>
-                        <div class="score-remark"><?php echo nl2br(htmlspecialchars($evaluation[$criterion['remark_column']] ?? '')); ?></div>
+                        <strong><?php echo htmlspecialchars((string)$score); ?> / <?php echo htmlspecialchars((string)$maximum); ?></strong>
+                        <div class="score-remark"><?php echo nl2br(htmlspecialchars(is_string($remark) ? $remark : '')); ?></div>
                     </section>
                 <?php endforeach; ?>
             </div>

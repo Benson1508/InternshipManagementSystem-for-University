@@ -525,12 +525,13 @@ if (!function_exists('notifyApplicationReceived')) {
         }
 
         $message = "{$studentName} applied for \"{$opportunityTitle}\".";
-        $link    = BASE_URL . '/employer/view_application.php?id=' . $applicationId;
+        $applicationPath = '/employer/view_application.php?id=' . $applicationId;
+        $link = BASE_URL . $applicationPath;
 
         // 1. In-app notification
         $inserted = false;
         try {
-            $inserted = createNotification($employerUserId, $message, $link, 'info');
+            $inserted = createNotification($employerUserId, $message, $applicationPath, 'info');
         } catch (Exception $e) {
             error_log('notifyApplicationReceived (notification row) failed: ' . $e->getMessage());
         }
@@ -730,6 +731,121 @@ if (!function_exists('notifySupervisorAssigned')) {
             error_log('notifySupervisorAssigned failed: ' . $e->getMessage());
             return false;
         }
+    }
+}
+
+if (!function_exists('notifyStudentSupervisorAssigned')) {
+    function notifyStudentSupervisorAssigned(
+        $studentUserId,
+        $studentEmail,
+        $studentName,
+        $supervisorName,
+        $supervisorPhone,
+        $supervisorEmail,
+        $internshipTitle,
+        $companyName
+    ) {
+        $delivery = [
+            'dashboard' => false,
+            'email_queued' => false,
+        ];
+        $supervisorName = trim((string)$supervisorName) ?: 'Supervisor';
+        $supervisorPhone = trim((string)$supervisorPhone) ?: 'Not provided';
+        $supervisorEmail = trim((string)$supervisorEmail) ?: 'Not provided';
+        $dashboardPrefix = 'Supervisor: ';
+        $dashboardSuffix = '; phone: ' . $supervisorPhone . '; email: ' . $supervisorEmail;
+        $availableNameLength = max(
+            0,
+            255 - mb_strlen($dashboardPrefix . $dashboardSuffix, 'UTF-8')
+        );
+        $dashboardSupervisorName = $supervisorName;
+        if (mb_strlen($dashboardSupervisorName, 'UTF-8') > $availableNameLength) {
+            if ($availableNameLength > 3) {
+                $dashboardSupervisorName = mb_substr(
+                    $dashboardSupervisorName,
+                    0,
+                    $availableNameLength - 3,
+                    'UTF-8'
+                ) . '...';
+            } else {
+                $dashboardSupervisorName = mb_substr(
+                    $dashboardSupervisorName,
+                    0,
+                    $availableNameLength,
+                    'UTF-8'
+                );
+            }
+        }
+        $dashboardMessage = $dashboardPrefix . $dashboardSupervisorName . $dashboardSuffix;
+        $dashboardUrl = BASE_URL . '/student/dashboard.php';
+
+        if ((int)$studentUserId <= 0) {
+            error_log('Supervisor assignment dashboard notification failed: invalid student user ID.');
+        } else {
+            try {
+                $delivery['dashboard'] = (bool)createNotification(
+                    (int)$studentUserId,
+                    $dashboardMessage,
+                    $dashboardUrl
+                );
+                if (!$delivery['dashboard']) {
+                    error_log('Supervisor assignment dashboard notification failed for student user #' . (int)$studentUserId . '.');
+                }
+            } catch (Throwable $error) {
+                error_log(
+                    'Supervisor assignment dashboard notification failed for student user #' .
+                    (int)$studentUserId . ': ' . $error->getMessage()
+                );
+            }
+        }
+
+        if (!filter_var($studentEmail, FILTER_VALIDATE_EMAIL)) {
+            error_log('Supervisor assignment email not queued: invalid student email for user #' . (int)$studentUserId . '.');
+            return $delivery;
+        }
+
+        require_once __DIR__ . '/email_queue.php';
+
+        $recipientName = trim((string)$studentName) ?: 'Student';
+        $safeRecipientName = htmlspecialchars($recipientName, ENT_QUOTES, 'UTF-8');
+        $safeSupervisorName = htmlspecialchars($supervisorName, ENT_QUOTES, 'UTF-8');
+        $safeSupervisorPhone = htmlspecialchars($supervisorPhone, ENT_QUOTES, 'UTF-8');
+        $safeSupervisorEmail = htmlspecialchars($supervisorEmail, ENT_QUOTES, 'UTF-8');
+        $safeInternshipTitle = htmlspecialchars((string)$internshipTitle, ENT_QUOTES, 'UTF-8');
+        $safeCompanyName = htmlspecialchars((string)$companyName, ENT_QUOTES, 'UTF-8');
+        $safeDashboardUrl = htmlspecialchars($dashboardUrl, ENT_QUOTES, 'UTF-8');
+        $emailBody = '<p>Hello ' . $safeRecipientName . ',</p>' .
+            '<p>A university supervisor has been assigned to your internship ' .
+            '<strong>' . $safeInternshipTitle . '</strong> at <strong>' . $safeCompanyName . '</strong>.</p>' .
+            '<p><strong>Supervisor:</strong> ' . $safeSupervisorName . '<br>' .
+            '<strong>Contact:</strong> ' . $safeSupervisorPhone . '<br>' .
+            '<strong>Email:</strong> ' . $safeSupervisorEmail . '</p>' .
+            '<p><a href="' . $safeDashboardUrl . '">View your dashboard</a></p>';
+        $altBody = 'Hello ' . $recipientName . ",\n\nA university supervisor has been assigned to your internship " .
+            $internshipTitle . ' at ' . $companyName . ".\n" .
+            'Supervisor: ' . $supervisorName . "\n" .
+            'Contact: ' . $supervisorPhone . "\n" .
+            'Email: ' . $supervisorEmail . "\n\n" .
+            'View your dashboard: ' . $dashboardUrl;
+
+        try {
+            $delivery['email_queued'] = queueEmail(
+                $studentEmail,
+                'Your internship supervisor has been assigned',
+                $emailBody,
+                $altBody
+            ) > 0;
+            if (!$delivery['email_queued']) {
+                error_log('Supervisor assignment email could not be queued for student user #' . (int)$studentUserId . '.');
+            }
+        } catch (Throwable $error) {
+            error_log(
+                'Supervisor assignment email could not be queued for student user #' .
+                (int)$studentUserId . ': ' . $error->getMessage()
+            );
+        }
+
+        return $delivery;
     }
 }
 

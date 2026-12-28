@@ -111,7 +111,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <div class="status-banner <?php echo $evaluation['status']; ?>">
             <div class="banner-icon">
                 <?php if ($evaluation['status'] === 'pending'): ?>
-                    ⏳
                 <?php elseif ($evaluation['status'] === 'approved'): ?>
                     
                 <?php else: ?>
@@ -216,7 +215,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <!-- Evaluation Scores -->
         <div class="card scores-card">
             <div class="card-header">
-                <h3 class="card-title">⭐ Evaluation Scores</h3>
+                <h3 class="card-title">Evaluation Scores</h3>
                 <?php if ($evaluation['status'] === 'approved'): ?>
                     <span class="card-subtitle">
                         <?php if ($industryScores !== null): ?>
@@ -230,7 +229,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <div class="card-body">
                 <?php if ($evaluation['status'] === 'pending'): ?>
                     <div class="pending-message">
-                        <span class="pending-icon">⏳</span>
                         <div>
                             <h4>Evaluation Received, Pending Review</h4>
                             <p>Your evaluation has been submitted by the employer and is awaiting review by the administrator. 

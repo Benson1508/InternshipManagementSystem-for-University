@@ -18,6 +18,12 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/mailer.php';
+require_once dirname(__DIR__, 2) . '/includes/attendance.php';
+
+$employerLocationSchemaReady = attendanceEmployerLocationColumnsExist();
+$latitudeInput = is_scalar($_POST['latitude'] ?? null) ? trim((string)$_POST['latitude']) : '';
+$longitudeInput = is_scalar($_POST['longitude'] ?? null) ? trim((string)$_POST['longitude']) : '';
+$radiusInput = is_scalar($_POST['allowed_radius_m'] ?? null) ? trim((string)$_POST['allowed_radius_m']) : '200';
 
 // Initialize variables
 $errors = [];
@@ -43,6 +49,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $website = trim($_POST['website'] ?? '');
         $address = trim($_POST['address'] ?? '');
         $consent_listed = isset($_POST['consent_listed']) ? 1 : 0;
+        $attendanceLocation = null;
+        if ($employerLocationSchemaReady) {
+            try {
+                $attendanceLocation = normalizeEmployerAttendanceLocation(
+                    $_POST['latitude'] ?? '',
+                    $_POST['longitude'] ?? '',
+                    $_POST['allowed_radius_m'] ?? ''
+                );
+            } catch (InvalidArgumentException $exception) {
+                $errors[] = $exception->getMessage();
+            }
+        }
         
         // Validation
         if (empty($company_name)) {
@@ -122,6 +140,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'added_by_admin_id' => $_SESSION['user_id'],
                     'created_at' => date('Y-m-d H:i:s')
                 ];
+                if ($attendanceLocation !== null) {
+                    $employerData = array_merge($employerData, $attendanceLocation);
+                }
                 
                 $employerId = dbInsert('employers', $employerData);
                 
@@ -174,6 +195,9 @@ $industries = dbFetchAll(
 );
 
 // Include header
+$extraHeadHtml = $employerLocationSchemaReady
+    ? '<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">'
+    : '';
 require_once dirname(__DIR__, 2) . '/includes/header.php';
 ?>
 
@@ -199,15 +223,15 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     </div>
                     
                     <div class="alert-actions">
-                        <a href="<?php echo BASE_URL; ?>/public/admin/employers/view_employer.php?id=<?php echo $newEmployerId; ?>" 
+                        <a href="<?php echo BASE_URL; ?>/admin/users/view_user.php?id=<?php echo (int)$userId; ?>"
                            class="btn btn-primary btn-sm">
                             View Employer
                         </a>
-                        <a href="<?php echo BASE_URL; ?>/public/admin/employers/add_employer.php" 
+                        <a href="<?php echo BASE_URL; ?>/admin/employers/add_employer.php"
                            class="btn btn-secondary btn-sm">
                             Add Another
                         </a>
-                        <a href="<?php echo BASE_URL; ?>/public/admin/employers/list_employers.php" 
+                        <a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php"
                            class="btn btn-secondary btn-sm">
                             View All Employers
                         </a>
@@ -381,6 +405,34 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                           rows="2"
                           placeholder="Street, City, Country"><?php echo htmlspecialchars($_POST['address'] ?? ''); ?></textarea>
             </div>
+
+            <?php if ($employerLocationSchemaReady): ?>
+                <div class="form-group employer-attendance-location">
+                    <h3>Attendance location (optional)</h3>
+                    <p>Search for the company to set its attendance point automatically, or click the map to choose a point. Leave coordinates blank if no attendance location is configured.</p>
+                    <div class="location-search-actions">
+                        <button class="btn btn-secondary" type="button" id="employer-location-search">Search company location</button>
+                        <small>Search sends the company name and address to OpenStreetMap's location search service.</small>
+                    </div>
+                    <div id="employer-location-search-results" class="location-search-results" aria-live="polite"></div>
+                    <div id="employer-location-map" role="application" aria-label="Map picker for employer attendance location" style="height: 320px; width: 100%; border: 1px solid #E3E9F0; border-radius: 8px;"></div>
+                    <p id="employer-location-map-status" role="status">Choose a point on the map or enter coordinates below.</p>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label" for="latitude">Latitude</label>
+                            <input class="form-control" type="number" id="latitude" name="latitude" min="-90" max="90" step="any" value="<?php echo htmlspecialchars($latitudeInput); ?>">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="longitude">Longitude</label>
+                            <input class="form-control" type="number" id="longitude" name="longitude" min="-180" max="180" step="any" value="<?php echo htmlspecialchars($longitudeInput); ?>">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="allowed_radius_m">Allowed radius (metres)</label>
+                            <input class="form-control" type="number" id="allowed_radius_m" name="allowed_radius_m" min="1" max="5000" step="1" value="<?php echo htmlspecialchars($radiusInput); ?>">
+                        </div>
+                    </div>
+                </div>
+            <?php endif; ?>
             
             <!-- Consent Listed -->
             <div class="form-group checkbox-group">
@@ -399,7 +451,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <button type="submit" class="btn btn-primary">
                     <span class="btn-icon"></span> <?php echo $isPartnerCompany ? 'Add Partner Company' : 'Create Employer'; ?>
                 </button>
-                <a href="<?php echo BASE_URL; ?>/public/admin/employers/list_employers.php" class="btn btn-secondary">
+                <a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php" class="btn btn-secondary">
                     Cancel
                 </a>
             </div>
@@ -408,7 +460,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
     
     <!-- Info Card -->
     <div class="info-card">
-        <div class="info-icon">ℹ</div>
+        <div class="info-icon"></div>
         <div class="info-content">
             <h4>What happens next?</h4>
             <ul>
@@ -447,6 +499,17 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         grid-template-columns: 1fr 1fr;
         gap: 16px;
     }
+
+    .location-search-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .location-search-actions small { color: var(--secondary-text); }
+    .location-search-results { display: grid; gap: 6px; margin-bottom: 12px; }
+    .location-search-result { justify-content: flex-start; text-align: left; white-space: normal; }
     
     .form-group {
         display: flex;
@@ -794,7 +857,11 @@ function copyPassword() {
 }
 </script>
 
+<?php if ($employerLocationSchemaReady): ?>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+    <script src="<?php echo htmlspecialchars(ASSETS_URL . '/js/employer-location-picker.js'); ?>"></script>
+<?php endif; ?>
+
 <?php
-// Include footer
 require_once dirname(__DIR__, 2) . '/includes/footer.php';
 ?>

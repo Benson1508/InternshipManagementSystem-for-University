@@ -16,18 +16,36 @@ require_once dirname(__DIR__) . '/includes/mailer.php';
 require_once dirname(__DIR__) . '/includes/email_queue.php';
 require_once dirname(__DIR__) . '/includes/internship_periods.php';
 require_once dirname(__DIR__) . '/includes/internship_period_automation.php';
+require_once dirname(__DIR__) . '/includes/supervision_automation.php';
 
 $sent = 0;
 $failed = 0;
 $batchSize = 10;
 
 try {
+    try {
+        $expiredSupervisionsNotified = notifyExpiredSupervisionPeriods();
+        if ($expiredSupervisionsNotified > 0) {
+            error_log(
+                'Supervision expiry automation: notified admins and supervisors about '
+                . $expiredSupervisionsNotified . ' inactive period(s).'
+            );
+        }
+    } catch (Throwable $supervisionError) {
+        error_log('Supervision expiry automation failed: ' . $supervisionError->getMessage());
+    }
+
     $automationResult = processSharedInternshipPeriodAutomation();
-    if ($automationResult['periods_started'] > 0 || $automationResult['reminders_queued'] > 0) {
+    if (
+        $automationResult['periods_started'] > 0
+        || $automationResult['reminders_queued'] > 0
+        || $automationResult['start_emails_queued'] > 0
+    ) {
         error_log(
             'Shared internship automation: started ' . $automationResult['periods_started'] .
             ' period(s), queued ' . $automationResult['reminders_queued'] .
-            ' reminder email(s), created ' . $automationResult['notifications_created'] . ' notification(s).'
+            ' reminder email(s) and ' . $automationResult['start_emails_queued'] .
+            ' start email(s), created ' . $automationResult['notifications_created'] . ' notification(s).'
         );
     }
 

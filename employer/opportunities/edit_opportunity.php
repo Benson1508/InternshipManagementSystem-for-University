@@ -114,6 +114,7 @@ $values = [
     'supervisor_email' => $opp['supervisor_email'],
     'status'           => $opp['status'],
 ];
+$today = date('Y-m-d');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validateCsrf()) {
@@ -190,10 +191,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if ($values['start_date'] === '' || !validateDate($values['start_date'])) {
                 $errors[] = 'Valid start date is required.';
+            } elseif ($values['start_date'] !== $opp['start_date'] && !validateDateNotInPast($values['start_date'])) {
+                $errors[] = 'Start date cannot be in the past.';
             }
 
             if ($values['end_date'] === '' || !validateDate($values['end_date'])) {
                 $errors[] = 'Valid end date is required.';
+            } elseif ($values['end_date'] !== $opp['end_date'] && !validateDateNotInPast($values['end_date'])) {
+                $errors[] = 'End date cannot be in the past.';
             }
 
             if (!empty($values['start_date']) && !empty($values['end_date'])
@@ -420,7 +425,9 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         Start Date <span class="required">*</span>
                     </label>
                     <input type="date" id="start_date" name="start_date" class="form-control"
-                           value="<?php echo htmlspecialchars($values['start_date']); ?>" required>
+                           min="<?php echo htmlspecialchars($opp['start_date'] < $today && $values['start_date'] === $opp['start_date'] ? $opp['start_date'] : $today); ?>"
+                           value="<?php echo htmlspecialchars($values['start_date']); ?>"
+                           data-original-value="<?php echo htmlspecialchars($opp['start_date']); ?>" required>
                 </div>
 
                 <div class="form-group">
@@ -428,7 +435,9 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         End Date <span class="required">*</span>
                     </label>
                     <input type="date" id="end_date" name="end_date" class="form-control"
-                           value="<?php echo htmlspecialchars($values['end_date']); ?>" required>
+                           min="<?php echo htmlspecialchars($opp['end_date'] < $today && $values['end_date'] === $opp['end_date'] ? $opp['end_date'] : $today); ?>"
+                           value="<?php echo htmlspecialchars($values['end_date']); ?>"
+                           data-original-value="<?php echo htmlspecialchars($opp['end_date']); ?>" required>
                 </div>
             </div>
 
@@ -671,5 +680,20 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         .opp-stats { grid-template-columns: 1fr 1fr; }
     }
 </style>
+
+<script>
+(function () {
+    var today = '<?php echo htmlspecialchars($today, ENT_QUOTES, 'UTF-8'); ?>';
+    document.querySelectorAll('input[type="date"][data-original-value]').forEach(function (input) {
+        var originalDate = input.getAttribute('data-original-value');
+        input.addEventListener('focus', function () { input.min = today; });
+        input.addEventListener('input', function () { input.min = today; });
+        input.addEventListener('change', function () { input.min = today; });
+        input.addEventListener('blur', function () {
+            if (originalDate && originalDate < today && input.value === originalDate) input.min = originalDate;
+        });
+    });
+})();
+</script>
 
 <?php require_once dirname(__DIR__, 2) . '/includes/footer.php'; ?>

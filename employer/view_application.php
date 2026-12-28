@@ -12,6 +12,7 @@ require_once dirname(__DIR__) . '/config/config.php';
 require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/includes/functions.php';
 require_once dirname(__DIR__) . '/includes/auth_check.php';
+require_once dirname(__DIR__) . '/includes/acceptance_letter.php';
 
 // ============================================
 // Load this employer's row
@@ -45,7 +46,7 @@ $app = dbFetchOne(
     "SELECT a.*,
             s.student_id, s.full_name AS student_name, s.student_number,
             s.registration_number, s.course, s.phone AS student_phone,
-            s.email AS student_email, s.resume_path, s.faculty_id,
+            s.email AS student_email, s.user_id AS student_user_id, s.resume_path, s.faculty_id,
             f.faculty_name,
             o.opportunity_id, o.title AS opportunity_title,
             o.description AS opportunity_description,
@@ -99,11 +100,6 @@ $docTypeIcons = [
     'other'              => '',
 ];
 
-// Where documents live publicly
-if (!defined('APPLICATION_UPLOAD_URL')) {
-    define('APPLICATION_UPLOAD_URL', PUBLIC_URL . '/uploads/applications');
-}
-
 require_once dirname(__DIR__) . '/includes/header.php';
 ?>
 
@@ -125,7 +121,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
     $bannerIcon = [
         'submitted'    => '',
-        'under_review' => '⏳',
+        'under_review' => '',
         'approved'     => '',
         'rejected'     => '',
     ][$app['status']] ?? '';
@@ -288,10 +284,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <div class="documents-list">
                     <?php foreach ($documents as $doc): ?>
                         <?php
-                        $url  = APPLICATION_UPLOAD_URL . '/' . $doc['file_path'];
                         $icon = $docTypeIcons[$doc['document_type']] ?? '';
                         $label = $docTypeLabels[$doc['document_type']] ?? ucfirst($doc['document_type']);
                         $ext  = strtolower(pathinfo($doc['file_path'], PATHINFO_EXTENSION));
+                        $viewUrl = BASE_URL . '/employer/view_application_document.php?id=' . (int)$doc['document_id'];
+                        $downloadUrl = $viewUrl . '&download=1';
+                        $openUrl = $ext === 'pdf' ? $viewUrl . '&raw=1' : $viewUrl;
                         ?>
                         <div class="document-item">
                             <div class="doc-icon"><?php echo $icon; ?></div>
@@ -307,23 +305,15 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                 </div>
                             </div>
                             <div class="doc-actions">
-                                <?php if ($ext === 'pdf'): ?>
-                                    <a href="<?php echo htmlspecialchars($url); ?>"
-                                       target="_blank"
-                                       class="btn btn-sm btn-primary">
-                                         Open
-                                    </a>
-                                <?php else: ?>
-                                    <a href="<?php echo htmlspecialchars($url); ?>"
-                                       download
-                                       class="btn btn-sm btn-primary">
-                                         Download
-                                    </a>
-                                <?php endif; ?>
-                                <a href="<?php echo htmlspecialchars($url); ?>"
+                                <a href="<?php echo htmlspecialchars($downloadUrl); ?>"
+                                   class="btn btn-sm btn-primary">
+                                    Download
+                                </a>
+                                <a href="<?php echo htmlspecialchars($openUrl); ?>"
                                    target="_blank"
+                                   rel="noopener"
                                    class="btn btn-sm btn-secondary">
-                                    ↗ Open in new tab
+                                    Open in new tab
                                 </a>
                             </div>
                         </div>
@@ -367,9 +357,22 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <div>
                         <strong>This application has been approved.</strong>
                         <p>
-                            The student has been notified and their acceptance letter is now available on their dashboard.
+                            The student can see the approval in My Applications. Review the message and recipient before sending the acceptance letter.
                         </p>
                     </div>
+                </div>
+                <div class="decision-actions">
+                    <?php if (!empty($app['acceptance_letter_path'])): ?>
+                        <a class="btn btn-sm btn-secondary"
+                           href="<?php echo htmlspecialchars(acceptanceLetterUrl($app['acceptance_letter_path'])); ?>"
+                           target="_blank" rel="noopener">
+                            Download Acceptance Letter
+                        </a>
+                    <?php endif; ?>
+                    <a class="btn btn-sm btn-primary"
+                       href="<?php echo BASE_URL; ?>/employer/email_acceptance_letter.php?id=<?php echo (int)$applicationId; ?>">
+                        Review &amp; Email Acceptance Letter
+                    </a>
                 </div>
             </div>
         </div>

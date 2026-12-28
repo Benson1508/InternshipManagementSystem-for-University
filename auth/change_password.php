@@ -299,23 +299,23 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <h4> Password Requirements</h4>
                 <ul id="requirements-list">
                     <li id="req-length" class="requirement-item">
-                        <span class="req-icon">⬜</span>
+                        <span class="req-icon" aria-hidden="true"></span>
                         At least 8 characters
                     </li>
                     <li id="req-uppercase" class="requirement-item">
-                        <span class="req-icon">⬜</span>
+                        <span class="req-icon" aria-hidden="true"></span>
                         At least one uppercase letter
                     </li>
                     <li id="req-lowercase" class="requirement-item">
-                        <span class="req-icon">⬜</span>
+                        <span class="req-icon" aria-hidden="true"></span>
                         At least one lowercase letter
                     </li>
                     <li id="req-number" class="requirement-item">
-                        <span class="req-icon">⬜</span>
+                        <span class="req-icon" aria-hidden="true"></span>
                         At least one number
                     </li>
                     <li id="req-special" class="requirement-item">
-                        <span class="req-icon">⬜</span>
+                        <span class="req-icon" aria-hidden="true"></span>
                         At least one special character (optional)
                     </li>
                 </ul>
@@ -588,7 +588,30 @@ require_once dirname(__DIR__) . '/includes/header.php';
     }
     
     .requirement-item .req-icon {
-        font-size: 14px;
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        margin-right: 5px;
+        border: 1px solid currentColor;
+        border-radius: 3px;
+        vertical-align: -1px;
+        box-sizing: border-box;
+    }
+
+    .requirement-item.met .req-icon {
+        border-color: var(--success, #7FB69E);
+        background: var(--success, #7FB69E);
+    }
+
+    .requirement-item.met .req-icon::after {
+        content: '';
+        display: block;
+        width: 4px;
+        height: 7px;
+        margin: 0 auto;
+        border: solid #fff;
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(45deg);
     }
     
     /* ==========================================
@@ -877,13 +900,10 @@ function updateRequirements(password) {
     requirements.forEach(function(req) {
         var element = document.getElementById(req.id);
         if (element) {
-            var icon = element.querySelector('.req-icon');
             if (req.check) {
                 element.classList.add('met');
-                icon.textContent = '';
             } else {
                 element.classList.remove('met');
-                icon.textContent = '⬜';
             }
         }
     });

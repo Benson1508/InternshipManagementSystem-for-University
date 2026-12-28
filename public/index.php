@@ -21,7 +21,11 @@ $partnerCount = dbCount('employers', 'consent_listed = 1');
 $totalStudents = dbCount('students');
 $totalEmployers = dbCount('employers');
 $totalInternships = dbCount('internships', 'is_deleted = 0');
-$activeInternships = dbCount('internships', 'status = "in_progress" AND is_deleted = 0');
+$activeInternships = dbCount(
+    'internships',
+    'status IN (?, ?) AND start_date <= CURDATE() AND end_date >= CURDATE() AND is_deleted = 0',
+    ['pending', 'in_progress']
+);
 $completedInternships = dbCount('internships', 'status = "completed" AND is_deleted = 0');
 
 // Get featured opportunities (latest 3 open opportunities)

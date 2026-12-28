@@ -120,6 +120,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['action'])) {
         $phone      = trim($_POST['phone'] ?? '');
         $course     = trim($_POST['course'] ?? '');
         $faculty_id = isset($_POST['faculty_id']) ? (int)$_POST['faculty_id'] : 0;
+        $emergency_contact_name = trim($_POST['emergency_contact_name'] ?? '');
+        $emergency_contact_phone = trim($_POST['emergency_contact_phone'] ?? '');
+        $skills = trim($_POST['skills'] ?? '');
+        $interests = trim($_POST['interests'] ?? '');
 
         if (empty($full_name)) $errors[] = 'Full name is required.';
         if (empty($email)) {
@@ -134,6 +138,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['action'])) {
         }
         if (empty($course))     $errors[] = 'Course is required.';
         if (empty($faculty_id)) $errors[] = 'Please select a faculty.';
+        if ($emergency_contact_phone !== '' && !validatePhone($emergency_contact_phone)) {
+            $errors[] = 'Emergency contact phone must be exactly 10 digits.';
+        }
 
         if (empty($errors) && $email !== sval($student, 'email')) {
             $existingUser = getUserByEmail($email);
@@ -159,6 +166,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['action'])) {
                         'course'     => $course,
                         'faculty_id' => $faculty_id,
                         'email'      => $email,
+                        'emergency_contact_name' => $emergency_contact_name ?: null,
+                        'emergency_contact_phone' => $emergency_contact_phone ?: null,
+                        'skills' => $skills ?: null,
+                        'interests' => $interests ?: null,
                     ],
                     'student_id = ?',
                     [$studentId]
@@ -598,6 +609,25 @@ require_once dirname(__DIR__) . '/includes/header.php';
                            class="form-control"
                            value="<?php echo htmlspecialchars(sval($student, 'course')); ?>"
                            required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="emergency_contact_name">Emergency Contact Name</label>
+                    <input type="text" id="emergency_contact_name" name="emergency_contact_name" class="form-control"
+                           value="<?php echo htmlspecialchars(sval($student, 'emergency_contact_name')); ?>">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="emergency_contact_phone">Emergency Contact Phone</label>
+                    <input type="tel" id="emergency_contact_phone" name="emergency_contact_phone" class="form-control"
+                           value="<?php echo htmlspecialchars(sval($student, 'emergency_contact_phone')); ?>"
+                           maxlength="10" pattern="[0-9]{10}" inputmode="numeric">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="skills">Skills</label>
+                    <textarea id="skills" name="skills" class="form-control" rows="3"><?php echo htmlspecialchars(sval($student, 'skills')); ?></textarea>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="interests">Industry Interests</label>
+                    <textarea id="interests" name="interests" class="form-control" rows="3"><?php echo htmlspecialchars(sval($student, 'interests')); ?></textarea>
                 </div>
             </div>
 

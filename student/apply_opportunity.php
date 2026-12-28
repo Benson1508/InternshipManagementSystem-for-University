@@ -58,17 +58,29 @@ if (!$student) {
 $studentId = (int)$student['student_id'];
 
 // ============================================
-// Block if student already has an active/pending internship
+// Block if the student has a pending placement or a started internship.
 // ============================================
 $hasActiveInternship = dbFetchOne(
     "SELECT internship_id FROM internships
-     WHERE student_id = ? AND status IN ('pending','in_progress') AND is_deleted = 0",
+     WHERE student_id = ? AND status IN ('pending','in_progress','active') AND is_deleted = 0",
     [$studentId]
 );
 
 if ($hasActiveInternship) {
-    setFlash('error', 'You already have an active or pending internship placement.');
+    setFlash('error', 'You already have a pending or started internship placement.');
     redirect(BASE_URL . '/student/browse_opportunities.php');
+    exit;
+}
+
+$hasApprovedPlacement = dbFetchOne(
+    "SELECT placement_id FROM internship_placements
+     WHERE student_id = ? AND status = 'approved'
+     LIMIT 1",
+    [$studentId]
+);
+if ($hasApprovedPlacement) {
+    setFlash('error', 'Your acceptance letter has already been approved. Contact your administrator if you need to change your placement; you cannot apply for another opportunity.');
+    redirect(BASE_URL . '/student/my_placements.php');
     exit;
 }
 
@@ -257,6 +269,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 dbBeginTransaction();
 
+                dbFetchOne(
+                    'SELECT student_id FROM students WHERE student_id = ? FOR UPDATE',
+                    [$studentId]
+                );
+                if (dbFetchOne(
+                    "SELECT internship_id FROM internships
+                     WHERE student_id = ? AND status IN ('pending','in_progress','active')
+                       AND is_deleted = 0
+                     LIMIT 1 FOR UPDATE",
+                    [$studentId]
+                )) {
+                    throw new DomainException('You already have a pending or started internship placement and cannot apply for another opportunity.');
+                }
+                if (dbFetchOne(
+                    "SELECT placement_id FROM internship_placements
+                     WHERE student_id = ? AND status = 'approved'
+                     LIMIT 1",
+                    [$studentId]
+                )) {
+                    throw new DomainException('Your acceptance letter has already been approved. Contact your administrator if you need to change your placement; you cannot apply for another opportunity.');
+                }
+
                 // 1. Insert the application row first (we need its ID for the folder name)
                 $applicationId = dbInsert('applications', [
                     'opportunity_id' => $opportunityId,
@@ -352,8 +386,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     @rmdir($appFolder);
                 }
 
-                error_log('Error submitting application: ' . $e->getMessage());
-                $errors[] = 'An error occurred while submitting your application. Please try again.';
+                if ($e instanceof DomainException) {
+                    $errors[] = $e->getMessage();
+                } else {
+                    error_log('Error submitting application: ' . $e->getMessage());
+                    $errors[] = 'An error occurred while submitting your application. Please try again.';
+                }
             }
         }
     }

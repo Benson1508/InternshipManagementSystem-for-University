@@ -24,7 +24,7 @@ export default function StudentProfileScreen() {
     if (!isValidEmail(String(profile.email || ''))) { setError('Enter a valid email address.'); return; }
     if (!isValidPhone(String(profile.phone || ''))) { setError('Phone number must be exactly 10 digits.'); return; }
     setLoading(true);
-    try { const response = await updateStudentProfile({ full_name: String(profile.full_name || ''), email: String(profile.email || '').trim(), phone: String(profile.phone || ''), course: String(profile.course || ''), faculty_id: Number(profile.faculty_id || 0) }); setMessage(response.message); }
+    try { const response = await updateStudentProfile({ full_name: String(profile.full_name || ''), email: String(profile.email || '').trim(), phone: String(profile.phone || ''), course: String(profile.course || ''), faculty_id: Number(profile.faculty_id || 0), emergency_contact_name: String(profile.emergency_contact_name || ''), emergency_contact_phone: String(profile.emergency_contact_phone || ''), skills: String(profile.skills || ''), interests: String(profile.interests || '') }); setMessage(response.message); }
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to update profile.'); }
     finally { setLoading(false); }
   };
@@ -75,6 +75,10 @@ export default function StudentProfileScreen() {
     <Field label="Email address" value={String(profile.email || '')} onChangeText={(value) => set('email', value)} keyboardType="email-address" />
     <Field label="Phone number" value={String(profile.phone || '')} onChangeText={(value) => set('phone', normalizePhone(value))} keyboardType="phone-pad" />
     <Field label="Course" value={String(profile.course || '')} onChangeText={(value) => set('course', value)} />
+    <Field label="Emergency contact name" value={String(profile.emergency_contact_name || '')} onChangeText={(value) => set('emergency_contact_name', value)} />
+    <Field label="Emergency contact phone" value={String(profile.emergency_contact_phone || '')} onChangeText={(value) => set('emergency_contact_phone', normalizePhone(value))} keyboardType="phone-pad" />
+    <Field label="Skills" value={String(profile.skills || '')} onChangeText={(value) => set('skills', value)} />
+    <Field label="Interests" value={String(profile.interests || '')} onChangeText={(value) => set('interests', value)} />
     <Text style={styles.label}>Faculty</Text><View style={styles.faculties}>{faculties.map((faculty) => <Pressable key={faculty.faculty_id} onPress={() => set('faculty_id', faculty.faculty_id)} style={[styles.faculty, Number(profile.faculty_id) === faculty.faculty_id && styles.selected]}><Text style={styles.facultyText}>{faculty.faculty_name}</Text></Pressable>)}</View>
     <Pressable disabled={resumeBusy} onPress={pickResume} style={styles.resumeButton}><Text style={styles.resumeButtonText}>{resumeBusy ? 'Uploading resume...' : profile.resume_path ? 'Replace resume' : 'Upload resume'}</Text></Pressable>
     {profile.resume_path ? <Text style={styles.resume}>Resume on file: {String(profile.resume_path)}</Text> : null}

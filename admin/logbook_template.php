@@ -2,9 +2,10 @@
 // admin/logbook_template.php - Manage the weekly logbook format for a faculty.
 
 $pageTitle = 'Faculty Logbook Format';
-$pageSubtitle = 'Customize the weekly logbook used by students in your faculty';
+$pageSubtitle = 'Customize weekly logbooks for your faculty';
 
 define('REQUIRE_LOGIN', true);
+define('REQUIRE_ADMIN', true);
 
 require_once dirname(__DIR__) . '/config/config.php';
 require_once dirname(__DIR__) . '/config/database.php';
@@ -12,31 +13,63 @@ require_once dirname(__DIR__) . '/includes/functions.php';
 require_once dirname(__DIR__) . '/includes/auth_check.php';
 require_once dirname(__DIR__) . '/includes/weekly_logbook.php';
 
-requireFacultyAdmin();
-$facultyId = (int)getFacultyScope();
-$faculty = dbFetchOne(
-    'SELECT faculty_name FROM faculties WHERE faculty_id = ?',
-    [$facultyId]
-);
+$isMainAdmin = isMainAdmin();
+$facultyScope = getFacultyScope();
+$facultyChoices = $isMainAdmin
+    ? dbFetchAll('SELECT faculty_id, faculty_name FROM faculties ORDER BY faculty_name')
+    : [];
+$errors = [];
+$facultyId = $facultyScope !== null ? (int)$facultyScope : null;
 
-if (!$faculty) {
+if ($isMainAdmin) {
+    $requestedFacultyId = $_SERVER['REQUEST_METHOD'] === 'POST'
+        ? ($_POST['faculty_id'] ?? null)
+        : ($_GET['faculty_id'] ?? null);
+    if ($requestedFacultyId !== null && $requestedFacultyId !== '') {
+        $validatedFacultyId = is_scalar($requestedFacultyId)
+            ? filter_var((string)$requestedFacultyId, FILTER_VALIDATE_INT)
+            : false;
+        if (!$validatedFacultyId || $validatedFacultyId <= 0) {
+            $errors[] = 'Select a valid faculty.';
+        } else {
+            $facultyId = (int)$validatedFacultyId;
+        }
+    } else {
+        $facultyId = null;
+    }
+}
+
+$faculty = $facultyId !== null
+    ? dbFetchOne(
+        'SELECT faculty_name FROM faculties WHERE faculty_id = ?',
+        [$facultyId]
+    )
+    : null;
+
+if ($isMainAdmin && $facultyId !== null && !$faculty) {
+    $errors[] = 'The selected faculty could not be found.';
+}
+
+if (!$isMainAdmin && !$faculty) {
     setFlash('error', 'Your assigned faculty could not be found.');
     redirect(BASE_URL . '/admin/dashboard.php');
     exit;
 }
 
-$errors = [];
 $templateLoadFailed = false;
-try {
-    $sections = getFacultyWeeklyLogbookSections($facultyId);
-} catch (RuntimeException $e) {
-    error_log('Unable to load faculty logbook format: ' . $e->getMessage());
-    $sections = weeklyLogbookDefaultSections();
-    $templateLoadFailed = true;
-    $errors[] = 'The saved format could not be loaded. Saving is disabled until the issue is resolved.';
+$sections = [];
+if ($facultyId !== null && $faculty) {
+    try {
+        $sections = getFacultyWeeklyLogbookSections($facultyId);
+    } catch (RuntimeException $e) {
+        error_log('Unable to load faculty logbook format: ' . $e->getMessage());
+        $sections = weeklyLogbookDefaultSections();
+        $templateLoadFailed = true;
+        $errors[] = 'The saved format could not be loaded. Saving is disabled until the issue is resolved.';
+    }
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$templateLoadFailed) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $facultyId !== null && $faculty && !$templateLoadFailed) {
     if (!validateCsrf()) {
         $errors[] = 'Security validation failed. Please try again.';
     }
@@ -66,7 +99,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$templateLoadFailed) {
                 'Updated the weekly logbook format for ' . $faculty['faculty_name']
             );
             setFlash('success', 'The weekly logbook format for ' . $faculty['faculty_name'] . ' has been saved.');
-            redirect(BASE_URL . '/admin/logbook_template.php');
+            $redirectUrl = BASE_URL . '/admin/logbook_template.php';
+            if ($isMainAdmin) {
+                $redirectUrl .= '?faculty_id=' . $facultyId;
+            }
+            redirect($redirectUrl);
             exit;
         } catch (Throwable $e) {
             error_log('Error saving faculty logbook format: ' . $e->getMessage());
@@ -87,12 +124,35 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <a href="<?php echo BASE_URL; ?>/admin/dashboard.php" class="btn btn-secondary">Back to dashboard</a>
     </div>
 
-    <section class="card intro-card">
-        <div class="card-body">
-            <h2><?php echo htmlspecialchars($faculty['faculty_name']); ?> logbook format</h2>
-            <p>Edit the sections and questions students use when submitting weekly logbooks. Changes apply only to your faculty and update both the student submission form and the format displayed on existing logbooks.</p>
-        </div>
-    </section>
+    <?php if ($isMainAdmin): ?>
+        <form method="get" class="card faculty-selector">
+            <label class="form-label" for="faculty_id">Select a faculty to edit</label>
+            <div class="faculty-selector-controls">
+                <select class="form-control" id="faculty_id" name="faculty_id" required>
+                    <option value="">Choose a faculty</option>
+                    <?php foreach ($facultyChoices as $facultyChoice): ?>
+                        <option value="<?php echo (int)$facultyChoice['faculty_id']; ?>"
+                            <?php echo $facultyId === (int)$facultyChoice['faculty_id'] ? 'selected' : ''; ?>>
+                            <?php echo htmlspecialchars($facultyChoice['faculty_name']); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <button type="submit" class="btn btn-primary">Load logbook format</button>
+            </div>
+        </form>
+        <?php if ($facultyId === null): ?>
+            <div class="alert alert-info">Choose a faculty to view and edit its weekly logbook format.</div>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($faculty): ?>
+        <section class="card intro-card">
+            <div class="card-body">
+                <h2><?php echo htmlspecialchars($faculty['faculty_name']); ?> logbook format</h2>
+                <p>Edit the sections and questions students use when submitting weekly logbooks. Changes apply only to this faculty and update both the student submission form and the format displayed on existing logbooks.</p>
+            </div>
+        </section>
+    <?php endif; ?>
 
     <?php if ($errors): ?>
         <div class="alert alert-danger" role="alert">
@@ -100,8 +160,10 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </div>
     <?php endif; ?>
 
+    <?php if ($faculty): ?>
     <form method="POST" class="template-form">
         <?php echo csrfField(); ?>
+        <input type="hidden" name="faculty_id" value="<?php echo (int)$facultyId; ?>">
         <div class="editor-heading">
             <div>
                 <h2>Sections and questions</h2>
@@ -125,8 +187,9 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                 <div class="question-row" data-field>
                                     <label class="form-label">Question <span data-question-number><?php echo $fieldIndex + 1; ?></span></label>
                                     <div class="question-controls">
-                                        <input class="form-control" type="text" name="sections[<?php echo $sectionIndex; ?>][fields][<?php echo $fieldIndex; ?>][label]" value="<?php echo htmlspecialchars($field['label']); ?>" maxlength="300" required>
+                                        <input class="form-control" type="text" name="sections[<?php echo $sectionIndex; ?>][fields][<?php echo $fieldIndex; ?>][label]" value="<?php echo htmlspecialchars($field['label']); ?>" maxlength="300" required readonly>
                                         <input type="hidden" name="sections[<?php echo $sectionIndex; ?>][fields][<?php echo $fieldIndex; ?>][key]" value="<?php echo htmlspecialchars($field['key']); ?>">
+                                        <button type="button" class="btn btn-secondary" data-edit-field>Edit</button>
                                         <button type="button" class="btn btn-remove" data-remove-field>Remove</button>
                                     </div>
                                 </div>
@@ -143,7 +206,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <a href="<?php echo BASE_URL; ?>/admin/dashboard.php" class="btn btn-secondary">Cancel</a>
         </div>
     </form>
-</div>
 
 <template id="section-template">
     <section class="card template-section" data-section>
@@ -160,6 +222,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <div class="question-controls">
                         <input class="form-control" type="text" name="sections[SECTION_INDEX][fields][0][label]" value="" maxlength="300" required>
                         <input type="hidden" name="sections[SECTION_INDEX][fields][0][key]" value="">
+                        <button type="button" class="btn btn-secondary" data-edit-field>Done</button>
                         <button type="button" class="btn btn-remove" data-remove-field>Remove</button>
                     </div>
                 </div>
@@ -175,13 +238,17 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <div class="question-controls">
             <input class="form-control" type="text" name="sections[SECTION_INDEX][fields][FIELD_INDEX][label]" value="" maxlength="300" required>
             <input type="hidden" name="sections[SECTION_INDEX][fields][FIELD_INDEX][key]" value="">
+            <button type="button" class="btn btn-secondary" data-edit-field>Done</button>
             <button type="button" class="btn btn-remove" data-remove-field>Remove</button>
         </div>
     </div>
 </template>
+    <?php endif; ?>
+</div>
 
 <style>
 .logbook-template-page{max-width:1000px;margin:0 auto}.page-actions{display:flex;justify-content:flex-end;margin-bottom:16px}
+.faculty-selector{padding:18px}.faculty-selector-controls{display:flex;align-items:center;gap:12px}.faculty-selector-controls .form-control{max-width:520px}
 .card{background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px;margin-bottom:18px;overflow:hidden}
 .card-body{padding:20px}.intro-card h2,.editor-heading h2{margin:0 0 8px;color:var(--primary-text)}.intro-card p,.editor-heading p{margin:0;color:var(--secondary-text);line-height:1.55}
 .editor-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:24px 0 14px}
@@ -192,9 +259,10 @@ require_once dirname(__DIR__) . '/includes/header.php';
 .btn{display:inline-flex;align-items:center;justify-content:center;padding:9px 14px;border:1px solid var(--border-color);border-radius:7px;text-decoration:none;font-weight:600;cursor:pointer}
 .btn-primary{background:var(--accent-color);border-color:var(--accent-color);color:#fff}.btn-secondary{background:var(--page-bg);color:var(--primary-text)}.btn-remove{background:transparent;color:#a33;border-color:#d9b8b8}
 .form-actions{display:flex;gap:10px;margin:20px 0}.alert ul{margin:0;padding-left:22px}
-@media(max-width:640px){.editor-heading,.section-heading{align-items:flex-start;flex-direction:column}.question-controls{align-items:stretch;flex-direction:column}.form-actions{flex-wrap:wrap}}
+@media(max-width:640px){.editor-heading,.section-heading,.faculty-selector-controls{align-items:stretch;flex-direction:column}.question-controls{align-items:stretch;flex-direction:column}.form-actions{flex-wrap:wrap}}
 </style>
 
+<?php if ($faculty): ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var sections = document.getElementById('template-sections');
@@ -224,7 +292,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
     document.addEventListener('click', function (event) {
         var target = event.target;
-        if (target.matches('[data-remove-section]')) {
+        if (target.matches('[data-edit-field]')) {
+            var editField = target.closest('[data-field]');
+            var input = editField.querySelector('input[type="text"]');
+            input.readOnly = !input.readOnly;
+            target.textContent = input.readOnly ? 'Edit' : 'Done';
+            if (!input.readOnly) {
+                input.focus();
+                input.select();
+            }
+        } else if (target.matches('[data-remove-section]')) {
             var section = target.closest('[data-section]');
             if (sections.querySelectorAll('[data-section]').length > 1) {
                 section.remove();
@@ -252,5 +329,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+<?php endif; ?>
 
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>

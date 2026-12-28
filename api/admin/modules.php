@@ -3,6 +3,7 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/middleware/verify_token.php';
 require_once dirname(__DIR__, 2) . '/includes/settings_helper.php';
 require_once dirname(__DIR__, 2) . '/includes/university_evaluations.php';
+require_once dirname(__DIR__, 2) . '/includes/internship_start_notification.php';
 
 $admin = requireApiUser();
 if (empty($admin['is_admin'])) apiJson(['success' => false, 'message' => 'Administrator access required.'], 403);
@@ -94,8 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
     if ($module === 'evaluations') {
         $params = $facultyId === null ? [] : [$facultyId];
-        $filter = $facultyId === null ? '1 = 1' : 's.faculty_id = ?';
-        if ($facultyId === null) $filter .= " AND ev.status = 'approved'";
+        $filter = $facultyId === null ? "ev.status = 'approved'" : "s.faculty_id = ? AND (ev.status IS NULL OR ev.status <> 'draft')";
         if ($search !== '') { $filter .= ' AND (s.full_name LIKE ? OR s.student_number LIKE ? OR e.company_name LIKE ?)'; $like = '%' . $search . '%'; array_push($params, $like, $like, $like); }
         $rows = dbFetchAll("SELECT ev.evaluation_id, ev.status, ev.overall_score, ev.submitted_at, s.full_name AS student_name, s.student_number, s.faculty_id, i.title AS internship_title, e.company_name FROM evaluations ev JOIN students s ON s.student_id = ev.student_id JOIN internships i ON i.internship_id = ev.internship_id JOIN employers e ON e.employer_id = ev.employer_id WHERE {$filter} ORDER BY ev.submitted_at DESC LIMIT {$limit}", $params);
         apiJson(['success' => true, 'rows' => $rows]);
@@ -106,7 +106,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             apiJson(['success' => false, 'message' => 'University supervisor evaluations are not enabled yet.'], 503);
         }
         $params = [];
-        $filter = $facultyId === null ? "ue.status = 'approved'" : 'ue.faculty_id = ?';
+        $filter = $facultyId === null
+            ? "ue.status = 'approved'"
+            : "ue.faculty_id = ? AND ue.status <> 'draft'";
         if ($facultyId !== null) $params[] = $facultyId;
         $status = $_GET['status'] ?? '';
         if ($facultyId !== null && in_array($status, ['pending', 'approved', 'rejected'], true)) {
@@ -194,12 +196,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             'total_students' => (int)dbFetchValue('SELECT COUNT(*) FROM students s WHERE 1 = 1' . $facultyWhere, $facultyParams),
             'total_employers' => (int)$totalEmployers,
             'total_internships' => (int)dbFetchValue('SELECT COUNT(*) FROM internships i JOIN students s ON i.student_id = s.student_id WHERE i.is_deleted = 0' . $facultyWhere, $facultyParams),
-            'total_evaluations' => (int)dbFetchValue('SELECT COUNT(*) FROM evaluations e JOIN students s ON e.student_id = s.student_id WHERE 1 = 1' . $facultyWhere, $facultyParams),
+            'total_evaluations' => (int)dbFetchValue('SELECT COUNT(*) FROM evaluations e JOIN students s ON e.student_id = s.student_id WHERE (e.status IS NULL OR e.status <> \'draft\')' . $facultyWhere, $facultyParams),
             'total_reports' => (int)dbFetchValue('SELECT COUNT(*) FROM internship_reports r JOIN students s ON r.student_id = s.student_id WHERE 1 = 1' . $facultyWhere, $facultyParams),
         ];
         $statusStats = [
             'internships' => dbFetchAll('SELECT i.status, COUNT(*) AS count FROM internships i JOIN students s ON i.student_id = s.student_id WHERE i.is_deleted = 0' . $facultyWhere . ' GROUP BY i.status', $facultyParams),
-            'evaluations' => dbFetchAll('SELECT e.status, COUNT(*) AS count FROM evaluations e JOIN students s ON e.student_id = s.student_id WHERE 1 = 1' . $facultyWhere . ' GROUP BY e.status', $facultyParams),
+            'evaluations' => dbFetchAll('SELECT e.status, COUNT(*) AS count FROM evaluations e JOIN students s ON e.student_id = s.student_id WHERE (e.status IS NULL OR e.status <> \'draft\')' . $facultyWhere . ' GROUP BY e.status', $facultyParams),
             'reports' => dbFetchAll('SELECT r.status, COUNT(*) AS count FROM internship_reports r JOIN students s ON r.student_id = s.student_id WHERE 1 = 1' . $facultyWhere . ' GROUP BY r.status', $facultyParams),
         ];
 
@@ -209,12 +211,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'month' => date('M', mktime(0, 0, 0, $month, 1, $yearFilter)),
                 'internships' => (int)dbFetchValue('SELECT COUNT(*) FROM internships i JOIN students s ON i.student_id = s.student_id WHERE YEAR(i.created_at) = ? AND MONTH(i.created_at) = ? AND i.is_deleted = 0' . $facultyWhere, array_merge([$yearFilter, $month], $facultyParams)),
                 'students' => (int)dbFetchValue('SELECT COUNT(*) FROM students s WHERE YEAR(s.created_at) = ? AND MONTH(s.created_at) = ?' . $facultyWhere, array_merge([$yearFilter, $month], $facultyParams)),
-                'evaluations' => (int)dbFetchValue('SELECT COUNT(*) FROM evaluations e JOIN students s ON e.student_id = s.student_id WHERE YEAR(e.submitted_at) = ? AND MONTH(e.submitted_at) = ?' . $facultyWhere, array_merge([$yearFilter, $month], $facultyParams)),
+                'evaluations' => (int)dbFetchValue('SELECT COUNT(*) FROM evaluations e JOIN students s ON e.student_id = s.student_id WHERE YEAR(e.submitted_at) = ? AND MONTH(e.submitted_at) = ? AND (e.status IS NULL OR e.status <> \'draft\')' . $facultyWhere, array_merge([$yearFilter, $month], $facultyParams)),
             ];
         }
 
         $facultyStats = $facultyFilter === null
-            ? dbFetchAll("SELECT f.faculty_name, COUNT(DISTINCT s.student_id) AS student_count, COUNT(DISTINCT i.internship_id) AS internship_count, COUNT(DISTINCT e.evaluation_id) AS evaluation_count, AVG(e.overall_score) AS avg_score FROM faculties f LEFT JOIN students s ON f.faculty_id = s.faculty_id LEFT JOIN internships i ON s.student_id = i.student_id AND i.is_deleted = 0 LEFT JOIN evaluations e ON s.student_id = e.student_id AND e.status = 'approved' GROUP BY f.faculty_id ORDER BY student_count DESC")
+            ? dbFetchAll("SELECT f.faculty_name, COUNT(DISTINCT s.student_id) AS student_count, COUNT(DISTINCT i.internship_id) AS internship_count, COUNT(DISTINCT e.evaluation_id) AS evaluation_count, AVG(e.overall_score) AS avg_score FROM faculties f LEFT JOIN students s ON f.faculty_id = s.faculty_id LEFT JOIN internships i ON s.student_id = i.student_id AND i.is_deleted = 0 LEFT JOIN evaluations e ON s.student_id = e.student_id AND (e.status IS NULL OR e.status <> 'draft') GROUP BY f.faculty_id ORDER BY student_count DESC")
             : [];
         $topEmployersSql = "SELECT e.company_name, COUNT(DISTINCT i.internship_id) AS internship_count, COUNT(DISTINCT i.student_id) AS student_count, AVG(ev.overall_score) AS avg_score FROM employers e JOIN internships i ON e.employer_id = i.employer_id AND i.is_deleted = 0 JOIN students s ON i.student_id = s.student_id LEFT JOIN evaluations ev ON i.internship_id = ev.internship_id AND ev.status = 'approved'";
         $topEmployers = $facultyFilter === null
@@ -419,7 +421,17 @@ try {
 
     if ($action === 'advance_internship') {
         $targetStatus = $body['status'] ?? '';
-        $internship = dbFetchOne('SELECT i.internship_id, i.status, i.student_id, i.is_deleted, s.faculty_id FROM internships i JOIN students s ON s.student_id = i.student_id WHERE i.internship_id = ?', [$id]);
+        $internship = dbFetchOne(
+            'SELECT i.internship_id, i.status, i.student_id, i.is_deleted, i.title,
+                    s.user_id AS student_user_id, s.full_name AS student_name, s.faculty_id,
+                    u.email AS student_email, e.company_name
+             FROM internships i
+             JOIN students s ON s.student_id = i.student_id
+             JOIN users u ON u.user_id = s.user_id
+             JOIN employers e ON e.employer_id = i.employer_id
+             WHERE i.internship_id = ?',
+            [$id]
+        );
         if (!$internship || (int)$internship['is_deleted'] === 1) apiJson(['success' => false, 'message' => 'Internship not found.'], 404);
         if ($facultyId !== null && (int)$internship['faculty_id'] !== $facultyId) apiJson(['success' => false, 'message' => 'Internship is outside your faculty scope.'], 403);
         $next = ['pending' => 'in_progress', 'in_progress' => 'completed'];
@@ -429,8 +441,30 @@ try {
         if (dbFetchValue("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'internship_status_log'")) dbInsert('internship_status_log', ['internship_id' => $id, 'old_status' => $internship['status'], 'new_status' => $targetStatus, 'changed_by' => (int)$admin['sub'], 'changed_at' => date('Y-m-d H:i:s')]);
         logAction((int)$admin['sub'], 'changed_internship_status', 'internship', $id, 'Changed status to ' . $targetStatus);
         db()->commit();
-        if (function_exists('notifyInternshipStatusChanged')) notifyInternshipStatusChanged($id, (int)$internship['student_id'], $internship['status'], $targetStatus);
-        apiJson(['success' => true, 'message' => 'Internship status updated.']);
+        $message = 'Internship status updated.';
+        $notificationDelivery = null;
+        if ($targetStatus === 'in_progress') {
+            $notificationDelivery = notifyStudentInternshipStarted(
+                $id,
+                (int)$internship['student_user_id'],
+                (string)$internship['student_email'],
+                (string)$internship['student_name'],
+                (string)$internship['title'],
+                (string)$internship['company_name']
+            );
+            if ($notificationDelivery['dashboard'] && $notificationDelivery['email_queued']) {
+                $message .= ' The student was notified on the dashboard and an email was queued.';
+            } else {
+                $message .= ' One or more student notifications could not be sent; check the application logs.';
+            }
+        } elseif (function_exists('notifyInternshipStatusChanged')) {
+            notifyInternshipStatusChanged($id, (int)$internship['student_id'], $internship['status'], $targetStatus);
+        }
+        apiJson([
+            'success' => true,
+            'message' => $message,
+            'notifications' => $notificationDelivery,
+        ]);
     }
 
     if ($action === 'mark_report_reviewed') {
@@ -450,6 +484,7 @@ try {
         if (!$placement || ($facultyId !== null && (int)$placement['faculty_id'] !== $facultyId)) apiJson(['success' => false, 'message' => 'Placement is outside your faculty scope.'], 404);
         if ($placement['status'] !== 'pending') apiJson(['success' => false, 'message' => 'Only pending placements can be reviewed.'], 422);
         db()->beginTransaction();
+        dbFetchOne('SELECT student_id FROM students WHERE student_id = ? FOR UPDATE', [(int)$placement['student_id']]);
         dbUpdate('internship_placements', ['status' => $decision, 'admin_remarks' => $remarks ?: null, 'reviewed_by' => (int)$admin['sub'], 'reviewed_at' => date('Y-m-d H:i:s')], 'placement_id = ? AND status = ?', [$id, 'pending']);
         logAction((int)$admin['sub'], $decision . '_placement', 'placement', $id, 'Reviewed placement for ' . $placement['full_name'] . ($remarks ? ': ' . $remarks : ''));
         db()->commit();

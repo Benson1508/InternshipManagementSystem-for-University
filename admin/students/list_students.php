@@ -113,6 +113,7 @@ $totalPages = $totalStudents > 0 ? (int)ceil($totalStudents / $perPage) : 1;
 $sql = "SELECT s.*,
             f.faculty_name,
             u.status as user_status,
+            u.is_deleted as user_is_deleted,
             u.force_password_change,
             (SELECT COUNT(*) FROM internships i
              WHERE i.student_id = s.student_id AND i.is_deleted = 0
@@ -311,33 +312,41 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                 </div>
                             </td>
                             <td>
-                                <span class="status-badge <?php echo htmlspecialchars($student['user_status']); ?>">
-                                    <?php echo ucfirst(htmlspecialchars($student['user_status'])); ?>
-                                </span>
-                                <?php if ($student['force_password_change']): ?>
+                                <?php if ((int)$student['user_is_deleted'] === 1): ?>
+                                    <span class="status-badge disabled">Pending permanent removal</span>
+                                <?php else: ?>
+                                    <span class="status-badge <?php echo htmlspecialchars($student['user_status']); ?>">
+                                        <?php echo ucfirst(htmlspecialchars($student['user_status'])); ?>
+                                    </span>
+                                <?php endif; ?>
+                                <?php if (!(int)$student['user_is_deleted'] && $student['force_password_change']): ?>
                                     <span class="status-badge warning">Pending PW</span>
                                 <?php endif; ?>
                             </td>
                             <td>
                                 <div class="action-buttons">
-                                    <a href="<?php echo BASE_URL; ?>/admin/students/view_student.php?id=<?php echo (int)$student['student_id']; ?>"
-                                       class="action-icon" title="View student" aria-label="View student">
-                                        <span class="btn-icon" aria-hidden="true"><?php echo navIcon('eye'); ?></span>
-                                    </a>
-                                    <a href="<?php echo BASE_URL; ?>/admin/users/edit_user.php?id=<?php echo (int)$student['user_id']; ?>"
-                                       class="action-icon" title="Edit student" aria-label="Edit student">
-                                        <span class="btn-icon" aria-hidden="true"><?php echo navIcon('edit'); ?></span>
-                                    </a>
-                                    <?php if ($student['user_status'] === 'active'): ?>
-                                        <button onclick="toggleStatus(<?php echo (int)$student['user_id']; ?>, 'disabled', '<?php echo htmlspecialchars($student['full_name'], ENT_QUOTES); ?>')"
-                                                class="action-icon" title="Disable student" aria-label="Disable student">
-                                            <span class="btn-icon" aria-hidden="true"><?php echo navIcon('pause'); ?></span>
-                                        </button>
+                                    <?php if (!(int)$student['user_is_deleted']): ?>
+                                        <a href="<?php echo BASE_URL; ?>/admin/students/view_student.php?id=<?php echo (int)$student['student_id']; ?>"
+                                           class="action-icon" title="View student" aria-label="View student">
+                                            <span class="btn-icon" aria-hidden="true"><?php echo navIcon('eye'); ?></span>
+                                        </a>
+                                        <a href="<?php echo BASE_URL; ?>/admin/users/edit_user.php?id=<?php echo (int)$student['user_id']; ?>"
+                                           class="action-icon" title="Edit student" aria-label="Edit student">
+                                            <span class="btn-icon" aria-hidden="true"><?php echo navIcon('edit'); ?></span>
+                                        </a>
+                                        <?php if ($student['user_status'] === 'active'): ?>
+                                            <button onclick="toggleStatus(<?php echo (int)$student['user_id']; ?>, 'disabled', '<?php echo htmlspecialchars($student['full_name'], ENT_QUOTES); ?>')"
+                                                    class="action-icon" title="Disable student" aria-label="Disable student">
+                                                <span class="btn-icon" aria-hidden="true"><?php echo navIcon('pause'); ?></span>
+                                            </button>
+                                        <?php else: ?>
+                                            <button onclick="toggleStatus(<?php echo (int)$student['user_id']; ?>, 'active', '<?php echo htmlspecialchars($student['full_name'], ENT_QUOTES); ?>')"
+                                                    class="action-icon" title="Enable student" aria-label="Enable student">
+                                                <span class="btn-icon" aria-hidden="true"><?php echo navIcon('play'); ?></span>
+                                            </button>
+                                        <?php endif; ?>
                                     <?php else: ?>
-                                        <button onclick="toggleStatus(<?php echo (int)$student['user_id']; ?>, 'active', '<?php echo htmlspecialchars($student['full_name'], ENT_QUOTES); ?>')"
-                                                class="action-icon" title="Enable student" aria-label="Enable student">
-                                            <span class="btn-icon" aria-hidden="true"><?php echo navIcon('play'); ?></span>
-                                        </button>
+                                        <span class="text-muted">Already deleted</span>
                                     <?php endif; ?>
                                     <button onclick="deleteStudent(<?php echo (int)$student['user_id']; ?>, '<?php echo htmlspecialchars($student['full_name'], ENT_QUOTES); ?>')"
                                             class="action-icon" title="Delete student" aria-label="Delete student">
@@ -658,19 +667,20 @@ function toggleStatus(userId, newStatus, studentName) {
 
 function deleteStudent(userId, studentName) {
     if (!confirm('Are you sure you want to delete "' + studentName + '"? This action cannot be undone.')) return;
-    if (!confirm('Are you absolutely sure? All associated data will be soft-deleted.')) return;
+    if (!confirm('This permanently deletes the student and all linked applications, internships, attendance, evaluations, marks, reports, support requests, and uploaded files. Continue?')) return;
 
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '<?php echo BASE_URL; ?>/admin/users/ajax_delete_user.php', true);
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.onload = function() {
-        if (xhr.status === 200) {
-            try {
-                var response = JSON.parse(xhr.responseText);
-                if (response.success) { location.reload(); }
-                else { alert('Error: ' + response.message); }
-            } catch (e) { alert('An error occurred. Please try again.'); }
-        } else { alert('Server error. Please try again.'); }
+        var response = null;
+        try { response = JSON.parse(xhr.responseText); } catch (e) {}
+        if (xhr.status === 200 && response && response.success) {
+            if (response.warning) { alert(response.message); }
+            location.reload();
+        }
+        else if (response && response.message) { alert('Error: ' + response.message); }
+        else { alert('Server error. Please try again.'); }
     };
     xhr.onerror = function() { alert('Network error. Please try again.'); };
     xhr.send('user_id=' + userId + '&csrf_token=<?php echo generateCsrfToken(); ?>');

@@ -10,12 +10,20 @@ require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/includes/functions.php';
 require_once dirname(__DIR__) . '/includes/auth_check.php';
 require_once dirname(__DIR__) . '/includes/university_evaluations.php';
+require_once dirname(__DIR__) . '/includes/evaluation_form_templates.php';
+require_once dirname(__DIR__) . '/includes/internship_marks.php';
 
 if (!universityEvaluationTableExists()) {
     setFlash('warning', 'University supervisor evaluations are not enabled yet. Please ask the administrator to import database/20261029_university_supervisor_evaluations.sql.');
     redirect(BASE_URL . '/supervisor/dashboard.php');
     exit;
 }
+if (!evaluationFormTemplatesSchemaReady()) {
+    setFlash('error', 'Evaluation form templates are not initialized. Import database/20261211_add_evaluation_form_templates.sql and database/20261212_expand_evaluation_form_templates.sql first.');
+    redirect(BASE_URL . '/supervisor/dashboard.php');
+    exit;
+}
+$courseworkMarksReady = internshipMarksSchemaReady();
 
 $supervisor = dbFetchOne(
     "SELECT supervisor_id, full_name, title, phone, faculty_id
@@ -70,14 +78,60 @@ $evaluation = dbFetchOne(
     [$internshipId, (int)$supervisor['supervisor_id'], $supervisionNumber]
 );
 
-$criteria = universityEvaluationCriteria();
-$canSubmit = !$evaluation || $evaluation['status'] === 'rejected';
+$courseworkMark = $courseworkMarksReady
+    ? internshipMarksGetCourseworkMark((int)$assignment['student_id'], (int)$_SESSION['user_id'])
+    : null;
+$courseworkScoreLocked = $courseworkMark && (int)$courseworkMark['locked'] === 1;
+$formRevision = $evaluation
+    ? evaluationFormGetById('university_supervisor', $evaluation['form_template_id'])
+    : evaluationFormGetPublished('university_supervisor', (int)$assignment['faculty_id']);
+$criteria = universityEvaluationCriteria($formRevision['template']);
+$canSave = (!$evaluation || in_array($evaluation['status'], ['draft', 'rejected'], true))
+    && !$courseworkScoreLocked;
 $supervisionLabel = $supervisionNumber === 1 ? 'First supervision' : 'Second supervision';
 $errors = [];
+$courseworkDraftSaved = false;
+$savedResponses = [];
+if ($evaluation && !empty($evaluation['form_responses_json'])) {
+    $savedResponses = json_decode((string)$evaluation['form_responses_json'], true, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($savedResponses)) {
+        throw new RuntimeException('The saved evaluation responses are invalid.');
+    }
+}
+$legacyCriteriaById = [];
+foreach (universityEvaluationCriteria() as $legacyCriterion) {
+    $legacyCriteriaById[$legacyCriterion['key']] = $legacyCriterion;
+}
+$formScores = [];
+$formRemarks = [];
+foreach ($criteria as $criterion) {
+    $id = $criterion['id'];
+    $legacyCriterion = $legacyCriteriaById[$id] ?? null;
+    $legacyScore = $legacyCriterion !== null
+        ? ($evaluation[$legacyCriterion['score_column']] ?? '')
+        : '';
+    $legacyRemark = $legacyCriterion !== null
+        ? ($evaluation[$legacyCriterion['remark_column']] ?? '')
+        : '';
+    $response = $savedResponses[$id] ?? [];
+    $postedScore = $_POST['scores'][$id] ?? null;
+    $formScores[$id] = is_scalar($postedScore)
+        ? (string)$postedScore
+        : (is_scalar($response['score'] ?? null) ? (string)$response['score'] : (string)$legacyScore);
+    $postedRemark = $_POST['remarks'][$id] ?? null;
+    $formRemarks[$id] = is_string($postedRemark)
+        ? $postedRemark
+        : (is_string($response['remark'] ?? null) ? $response['remark'] : (string)$legacyRemark);
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!$canSubmit) {
-        setFlash('error', 'This evaluation has already been submitted and cannot be changed.');
+    if (!$canSave) {
+        setFlash(
+            'error',
+            $courseworkScoreLocked
+                ? 'Coursework marks have been submitted and are locked; this evaluation cannot be changed.'
+                : 'This evaluation has already been submitted for review and cannot be changed.'
+        );
         redirect(BASE_URL . '/supervisor/evaluate_student.php?internship_id=' . $internshipId . '&supervision_number=' . $supervisionNumber);
         exit;
     }
@@ -85,25 +139,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validateCsrf()) {
         $errors[] = 'Security validation failed. Please try again.';
     } else {
-        $submitted = [];
-        foreach ($criteria as $criterion) {
-            $rawScore = $_POST[$criterion['score_column']] ?? '';
-            $score = is_scalar($rawScore)
-                ? filter_var((string)$rawScore, FILTER_VALIDATE_INT)
-                : false;
-            if ($score === false || !in_array((int)$score, $criterion['allowed_scores'], true)) {
-                $errors[] = 'Choose a valid score for ' . $criterion['label'] . '.';
-            } else {
-                $submitted[$criterion['score_column']] = (int)$score;
-            }
+        $postedTemplateId = $_POST['form_template_id'] ?? '';
+        $expectedTemplateId = $formRevision['id'] === null ? '' : (string)$formRevision['id'];
+        if (!is_string($postedTemplateId) || $postedTemplateId !== $expectedTemplateId) {
+            $errors[] = 'The evaluation form changed. Reload the page before saving.';
+        }
 
-            $rawRemark = $_POST[$criterion['remark_column']] ?? '';
+        $submittedScores = [];
+        try {
+            $submittedScores = evaluationFormValidateScores(
+                $formRevision['template'],
+                $_POST['scores'] ?? null
+            );
+        } catch (InvalidArgumentException $exception) {
+            $errors[] = $exception->getMessage();
+        }
+
+        $submittedRemarks = [];
+        $rawRemarks = is_array($_POST['remarks'] ?? null) ? $_POST['remarks'] : [];
+        foreach ($criteria as $criterion) {
+            $id = $criterion['id'];
+            $rawRemark = $rawRemarks[$id] ?? '';
             $remark = is_string($rawRemark) ? trim($rawRemark) : '';
             $remarkLength = function_exists('mb_strlen') ? mb_strlen($remark, 'UTF-8') : strlen($remark);
             if (!is_string($rawRemark) || $remarkLength > 1000) {
                 $errors[] = 'Remarks for ' . $criterion['label'] . ' must be 1,000 characters or fewer.';
             } else {
-                $submitted[$criterion['remark_column']] = $remark !== '' ? $remark : null;
+                $submittedRemarks[$id] = $remark !== '' ? $remark : null;
             }
         }
 
@@ -117,10 +179,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
+            $submitted = [];
+            $responses = [];
+            foreach ($criteria as $criterion) {
+                $id = $criterion['id'];
+                $responses[$id] = [
+                    'score' => $submittedScores[$id],
+                    'remark' => $submittedRemarks[$id],
+                ];
+            }
+            foreach (universityEvaluationCriteria() as $legacyCriterion) {
+                $id = $legacyCriterion['key'];
+                $submitted[$legacyCriterion['score_column']] = (int)round((float)($submittedScores[$id] ?? 0));
+                $submitted[$legacyCriterion['remark_column']] = $submittedRemarks[$id] ?? null;
+            }
             $submitted['general_remarks'] = $generalRemarks !== '' ? $generalRemarks : null;
+            $submitted['form_template_id'] = $formRevision['id'];
+            $submitted['form_responses_json'] = json_encode($responses, JSON_THROW_ON_ERROR);
+            $submitted['form_total_score'] = evaluationFormScoresTotal($submittedScores);
 
             try {
                 dbBeginTransaction();
+                $lockedStudent = dbFetchOne(
+                    'SELECT student_id FROM students WHERE student_id = ? FOR UPDATE',
+                    [(int)$assignment['student_id']]
+                );
+                if (!$lockedStudent) {
+                    throw new DomainException('This student is no longer available.');
+                }
+                $lockedCourseworkMark = $courseworkMarksReady
+                    ? internshipMarksGetCourseworkMark(
+                        (int)$assignment['student_id'],
+                        (int)$_SESSION['user_id'],
+                        true
+                    )
+                    : null;
+                if ($lockedCourseworkMark && (int)$lockedCourseworkMark['locked'] === 1) {
+                    throw new DomainException(
+                        'Coursework marks have been submitted and are locked; this evaluation cannot be changed.'
+                    );
+                }
+
                 if ($evaluation) {
                     $updateColumns = [];
                     $updateParams = [];
@@ -128,7 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $updateColumns[] = $column . ' = ?';
                         $updateParams[] = $value;
                     }
-                    $updateColumns[] = "status = 'pending'";
+                    $updateColumns[] = "status = 'draft'";
                     $updateColumns[] = 'submitted_at = ?';
                     $updateParams[] = date('Y-m-d H:i:s');
                     $updateColumns[] = 'reviewed_by = NULL';
@@ -139,11 +238,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $statement = dbExecute(
                         'UPDATE university_supervisor_evaluations SET ' . implode(', ', $updateColumns) .
-                        " WHERE evaluation_id = ? AND supervisor_id = ? AND status = 'rejected'",
+                        " WHERE evaluation_id = ? AND supervisor_id = ? AND status IN ('draft', 'rejected')",
                         $updateParams
                     );
-                    if ($statement->rowCount() !== 1) {
-                        throw new RuntimeException('The rejected evaluation could not be resubmitted.');
+                    if ($statement->rowCount() !== 1 && !dbFetchOne(
+                        "SELECT evaluation_id FROM university_supervisor_evaluations
+                         WHERE evaluation_id = ? AND supervisor_id = ? AND status = 'draft'",
+                        [(int)$evaluation['evaluation_id'], (int)$supervisor['supervisor_id']]
+                    )) {
+                        throw new RuntimeException('The evaluation draft could not be saved.');
                     }
                     $evaluationId = (int)$evaluation['evaluation_id'];
                 } else {
@@ -152,27 +255,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $submitted['supervisor_id'] = (int)$supervisor['supervisor_id'];
                     $submitted['supervision_number'] = $supervisionNumber;
                     $submitted['faculty_id'] = (int)$assignment['faculty_id'];
-                    $submitted['status'] = 'pending';
+                    $submitted['status'] = 'draft';
                     $submitted['submitted_at'] = date('Y-m-d H:i:s');
                     $evaluationId = (int)dbInsert('university_supervisor_evaluations', $submitted);
                 }
 
+                if ($courseworkMarksReady) {
+                    internshipMarksSaveCourseworkDraft(
+                        (int)$assignment['student_id'],
+                        (int)$_SESSION['user_id'],
+                        'supervisor',
+                        $submitted['form_total_score']
+                    );
+                    $courseworkDraftSaved = true;
+                }
+
                 logAction(
                     (int)$_SESSION['user_id'],
-                    'submitted_university_supervisor_evaluation',
+                    'saved_university_supervisor_evaluation',
                     'university_supervisor_evaluation',
                     $evaluationId,
-                    'Submitted supervision evaluation for ' . $assignment['student_name']
+                    'Saved supervision evaluation draft for ' . $assignment['student_name']
                 );
                 dbCommit();
 
-                setFlash('success', $supervisionLabel . ' submitted to your faculty administrator.');
-                redirect(BASE_URL . '/supervisor/dashboard.php');
+                $successMessage = $supervisionLabel . ' saved.';
+                if ($courseworkDraftSaved) {
+                    $successMessage .= ' The score is saved in Coursework Marks as a draft; review and submit it there to lock the mark.';
+                } else {
+                    $successMessage .= ' Coursework Marks are not initialized, so the score was not saved there.';
+                }
+                setFlash($courseworkDraftSaved ? 'success' : 'warning', $successMessage);
+                redirect($courseworkMarksReady
+                    ? BASE_URL . '/supervisor/coursework_marks.php'
+                    : BASE_URL . '/supervisor/dashboard.php');
+                exit;
+            } catch (DomainException $e) {
+                dbRollback();
+                setFlash('error', $e->getMessage());
+                redirect(BASE_URL . '/supervisor/evaluate_student.php?internship_id=' . $internshipId . '&supervision_number=' . $supervisionNumber);
                 exit;
             } catch (Throwable $e) {
                 dbRollback();
-                error_log('Unable to submit university supervisor evaluation: ' . $e->getMessage());
-                $errors[] = 'The evaluation could not be submitted. Please try again.';
+                error_log('Unable to save university supervisor evaluation: ' . $e->getMessage());
+                $errors[] = 'The evaluation could not be saved. Please try again.';
             }
         }
     }
@@ -187,31 +313,52 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <button type="button" class="btn btn-secondary" onclick="window.print()">Print score sheet</button>
     </div>
 
-    <?php if ($evaluation && $evaluation['status'] !== 'rejected'): ?>
+    <?php if ($evaluation && in_array($evaluation['status'], ['pending', 'approved'], true)): ?>
         <div class="evaluation-notice">
             This evaluation has been <?php echo htmlspecialchars($evaluation['status']); ?> and is read-only.
+        </div>
+    <?php endif; ?>
+    <?php if ($evaluation && $evaluation['status'] === 'draft'): ?>
+        <div class="evaluation-notice evaluation-notice-warning">
+            This evaluation is saved as a draft and has not been sent for faculty review.
         </div>
     <?php endif; ?>
     <?php if ($evaluation && $evaluation['status'] === 'rejected'): ?>
         <div class="evaluation-notice evaluation-notice-warning">
             <strong>Faculty administrator feedback:</strong>
-            <?php echo htmlspecialchars($evaluation['review_reason'] ?? 'Please review and resubmit the evaluation.'); ?>
+            <?php echo htmlspecialchars($evaluation['review_reason'] ?? 'Please review the feedback before saving your changes.'); ?>
+        </div>
+    <?php endif; ?>
+    <?php if ($courseworkScoreLocked): ?>
+        <div class="evaluation-notice evaluation-notice-warning">
+            Coursework marks have been submitted and locked. This evaluation is read-only.
+        </div>
+    <?php endif; ?>
+    <?php if ($canSave): ?>
+        <div class="evaluation-notice">
+            Saving keeps this evaluation as a draft and does not send it to faculty review. Its score is added to Coursework Marks, where you can submit it separately.
         </div>
     <?php endif; ?>
     <?php foreach ($errors as $error): ?>
         <div class="evaluation-notice evaluation-notice-error"><?php echo htmlspecialchars($error); ?></div>
     <?php endforeach; ?>
+    <?php if (!$courseworkMarksReady): ?>
+        <div class="evaluation-notice evaluation-notice-warning">
+            Coursework Marks are not initialized. This evaluation can still be saved, but its score will not be added to Coursework Marks.
+        </div>
+    <?php endif; ?>
 
-    <?php if ($canSubmit): ?>
+    <?php if ($canSave): ?>
         <form method="POST" action="" id="supervisor-score-sheet">
             <?php echo csrfField(); ?>
+            <input type="hidden" name="form_template_id" value="<?php echo $formRevision['id'] === null ? '' : (int)$formRevision['id']; ?>">
     <?php endif; ?>
     <article class="score-sheet-paper">
-        <h1>Department of Computer Science <span class="sheet-divider">||</span> Internship Supervision Score Sheet — <?php echo htmlspecialchars($supervisionLabel); ?></h1>
+        <h1>Department of Computer Science <span class="sheet-divider">||</span> <?php echo htmlspecialchars($formRevision['template']['title']); ?> — <?php echo htmlspecialchars($supervisionLabel); ?></h1>
 
         <h2>INTRODUCTION</h2>
         <p class="sheet-introduction">
-            At the end of Industrial Training period, students will be assessed to determine their grade. The grade will be based on marks acquired from all evaluation methods and the minimum passing percentage is 50%. Fail grade will also be given to those who fail to submit the industrial training full report or turn up for presentation.
+            <?php echo htmlspecialchars($formRevision['template']['instructions']); ?>
         </p>
 
         <table class="student-details-table">
@@ -240,102 +387,65 @@ require_once dirname(__DIR__) . '/includes/header.php';
             </tbody>
         </table>
 
-        <p class="score-key">
-            <strong>KEY:</strong>
-            <span>A --&gt; Excellent</span>
-            <span>B --&gt; Good</span>
-            <span>C --&gt; Competent</span>
-            <span>D --&gt; Below Average</span>
-            <span>E --&gt; Poor</span>
-        </p>
-
         <?php
-        $formScores = [];
-        $formRemarks = [];
-        foreach ($criteria as $criterion) {
-            $postedScore = $_POST[$criterion['score_column']] ?? null;
-            $storedScore = $evaluation[$criterion['score_column']] ?? null;
-            $score = is_scalar($postedScore) ? (string)$postedScore : (is_scalar($storedScore) ? (string)$storedScore : '');
-            $formScores[$criterion['score_column']] = in_array($score, array_map('strval', $criterion['allowed_scores']), true)
-                ? (int)$score
-                : null;
-
-            $postedRemark = $_POST[$criterion['remark_column']] ?? null;
-            $storedRemark = $evaluation[$criterion['remark_column']] ?? '';
-            $formRemarks[$criterion['remark_column']] = is_string($postedRemark)
-                ? $postedRemark
-                : (is_string($storedRemark) ? $storedRemark : '');
-        }
         $postedGeneralRemarks = $_POST['general_remarks'] ?? null;
         $generalRemarksValue = is_string($postedGeneralRemarks)
             ? $postedGeneralRemarks
             : (is_string($evaluation['general_remarks'] ?? null) ? $evaluation['general_remarks'] : '');
-        $selectedTotal = array_sum(array_map(function ($score) {
-            return (int)$score;
-        }, $formScores));
-        $allScoresSelected = !in_array(null, $formScores, true);
+        $selectedTotal = array_sum(array_map('floatval', $formScores));
         ?>
         <table class="assessment-table">
             <colgroup>
                 <col class="column-number">
                 <col class="column-assessment">
-                <col class="column-rating">
-                <col class="column-rating">
-                <col class="column-rating">
-                <col class="column-rating">
-                <col class="column-rating">
+                <col class="column-score">
                 <col class="column-score">
                 <col class="column-remarks">
             </colgroup>
             <thead>
                 <tr>
-                    <th scope="col">S/N</th>
-                    <th scope="col">ASSESSMENT ON STUDENT</th>
-                    <th scope="col">A</th>
-                    <th scope="col">B</th>
-                    <th scope="col">C</th>
-                    <th scope="col">D</th>
-                    <th scope="col">E</th>
+                    <th scope="col">#</th>
+                    <th scope="col">ASSESSMENT SECTION</th>
+                    <th scope="col">MAXIMUM</th>
                     <th scope="col">SCORE</th>
-                    <th scope="col">Remarks</th>
+                    <th scope="col">REMARKS</th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($criteria as $index => $criterion):
-                    $scoreColumn = $criterion['score_column'];
-                    $remarkColumn = $criterion['remark_column'];
+                    $criterionId = $criterion['id'];
+                    $maximum = $criterion['max_marks'];
+                    $description = $criterion['description'];
                 ?>
                     <tr>
                         <th class="row-number" scope="row"><?php echo $index + 1; ?></th>
                         <td class="assessment-description">
                             <strong><?php echo htmlspecialchars($criterion['label']); ?></strong>
-                            <span><?php echo htmlspecialchars($criterion['example']); ?></span>
+                            <?php if ($description !== ''): ?>
+                                <span><?php echo htmlspecialchars($description); ?></span>
+                            <?php endif; ?>
                         </td>
-                        <?php foreach ($criterion['score_labels'] as $score => $gradeLabel):
-                            $isSelected = $formScores[$scoreColumn] === $score;
-                        ?>
-                            <td class="rating-cell">
-                                <label class="rating-choice" title="<?php echo htmlspecialchars($gradeLabel); ?>">
-                                    <input type="radio"
-                                           name="<?php echo htmlspecialchars($scoreColumn); ?>"
-                                           value="<?php echo (int)$score; ?>"
-                                           aria-label="<?php echo htmlspecialchars($gradeLabel . ', score ' . $score); ?>"
-                                           <?php echo $isSelected ? 'checked' : ''; ?>
-                                           <?php echo $canSubmit ? 'required' : 'disabled'; ?>>
-                                    <span><?php echo (int)$score; ?></span>
-                                </label>
-                            </td>
-                        <?php endforeach; ?>
-                        <td class="criterion-score" data-score-column="<?php echo htmlspecialchars($scoreColumn); ?>">
-                            <?php echo $formScores[$scoreColumn] !== null ? (int)$formScores[$scoreColumn] : ''; ?>
+                        <td><?php echo htmlspecialchars(rtrim(rtrim(number_format((float)$maximum, 2, '.', ''), '0'), '.')); ?></td>
+                        <td class="criterion-score">
+                            <?php if ($canSave): ?>
+                                <input class="university-score-input" type="number"
+                                       name="scores[<?php echo htmlspecialchars($criterionId); ?>]"
+                                       min="0" max="<?php echo htmlspecialchars((string)$maximum); ?>"
+                                       step="0.01" value="<?php echo htmlspecialchars($formScores[$criterionId]); ?>"
+                                       aria-label="<?php echo htmlspecialchars($criterion['label']); ?> score"
+                                       aria-describedby="score-error-<?php echo htmlspecialchars($criterionId); ?>" required>
+                                <span class="score-validation-error" id="score-error-<?php echo htmlspecialchars($criterionId); ?>" aria-live="polite"></span>
+                            <?php else: ?>
+                                <?php echo htmlspecialchars($formScores[$criterionId]); ?>
+                            <?php endif; ?>
                         </td>
                         <td class="remarks-cell">
-                            <?php if ($canSubmit): ?>
-                                <textarea name="<?php echo htmlspecialchars($remarkColumn); ?>"
+                            <?php if ($canSave): ?>
+                                <textarea name="remarks[<?php echo htmlspecialchars($criterionId); ?>]"
                                           maxlength="1000"
-                                          aria-label="Remarks for <?php echo htmlspecialchars($criterion['label']); ?>"><?php echo htmlspecialchars($formRemarks[$remarkColumn]); ?></textarea>
+                                          aria-label="Remarks for <?php echo htmlspecialchars($criterion['label']); ?>"><?php echo htmlspecialchars($formRemarks[$criterionId]); ?></textarea>
                             <?php else: ?>
-                                <?php echo nl2br(htmlspecialchars($formRemarks[$remarkColumn])); ?>
+                                <?php echo nl2br(htmlspecialchars($formRemarks[$criterionId])); ?>
                             <?php endif; ?>
                         </td>
                     </tr>
@@ -343,8 +453,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <tr class="total-row">
                     <td></td>
                     <th scope="row">TOTAL SCORE</th>
-                    <td colspan="5"></td>
-                    <td id="total-score"><?php echo $allScoresSelected || $selectedTotal > 0 ? $selectedTotal : '40'; ?></td>
+                    <td>40</td>
+                    <td id="total-score"><?php echo number_format($selectedTotal, 2); ?></td>
                     <td></td>
                 </tr>
             </tbody>
@@ -352,28 +462,28 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
         <div class="general-remarks">
             <label for="general_remarks"><strong>General Remarks:</strong></label>
-            <?php if ($canSubmit): ?>
+            <?php if ($canSave): ?>
                 <textarea id="general_remarks" name="general_remarks" maxlength="3000"><?php echo htmlspecialchars($generalRemarksValue); ?></textarea>
             <?php else: ?>
                 <div class="general-remarks-readonly"><?php echo nl2br(htmlspecialchars($generalRemarksValue)); ?></div>
             <?php endif; ?>
         </div>
     </article>
-    <?php if ($canSubmit): ?>
+    <?php if ($canSave): ?>
             <div class="sheet-actions">
                 <button class="btn btn-primary" type="submit">
-                    <?php echo $evaluation ? 'Resubmit evaluation to faculty admin' : 'Submit evaluation to faculty admin'; ?>
+                    Save Evaluation
                 </button>
             </div>
         </form>
     <?php endif; ?>
-    <?php if ($evaluation && $evaluation['status'] !== 'rejected'): ?>
+    <?php if ($evaluation && in_array($evaluation['status'], ['pending', 'approved'], true)): ?>
         <p class="evaluation-outcome">
             <?php echo htmlspecialchars(universityEvaluationScoreOutcome($evaluation)); ?>.
             This score sheet contributes to the final grade; it is not the final course result.
         </p>
     <?php endif; ?>
-    <?php if ($canSubmit): ?>
+    <?php if ($canSave): ?>
         <p class="evaluation-outcome">
             Passing score on this sheet: 20/40. The final course result also depends on other evaluation methods and the required report and presentation.
         </p>
@@ -382,34 +492,74 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
 <script>
     document.addEventListener('DOMContentLoaded', function () {
-        var scoreInputs = document.querySelectorAll('#supervisor-score-sheet .rating-choice input');
+        var scoreForm = document.getElementById('supervisor-score-sheet');
+        var scoreInputs = document.querySelectorAll('#supervisor-score-sheet .university-score-input');
         var totalCell = document.getElementById('total-score');
+
+        function validateScoreInput(input) {
+            var message = input.validity.rangeOverflow
+                ? 'Score cannot exceed ' + input.max + '.'
+                : '';
+            var errorMessage = document.getElementById(input.getAttribute('aria-describedby'));
+
+            input.setCustomValidity(message);
+            input.setAttribute('aria-invalid', message ? 'true' : 'false');
+            if (errorMessage) {
+                errorMessage.textContent = message;
+            }
+            return message === '';
+        }
+
+        function clearScoreInputError(input) {
+            var errorMessage = document.getElementById(input.getAttribute('aria-describedby'));
+            input.setCustomValidity('');
+            input.setAttribute('aria-invalid', 'false');
+            if (errorMessage) {
+                errorMessage.textContent = '';
+            }
+        }
 
         function updateScoreSheet() {
             var total = 0;
-            var selectedCount = 0;
+            var hasInvalidScore = false;
+            var blockFollowingScores = false;
             scoreInputs.forEach(function (input) {
-                if (!input.checked) {
+                if (blockFollowingScores) {
+                    input.disabled = true;
+                    clearScoreInputError(input);
                     return;
                 }
-                total += Number(input.value);
-                selectedCount++;
 
-                var scoreCell = document.querySelector(
-                    '[data-score-column="' + input.name + '"]'
-                );
-                if (scoreCell) {
-                    scoreCell.textContent = input.value;
+                input.disabled = false;
+                if (!validateScoreInput(input)) {
+                    hasInvalidScore = true;
+                    blockFollowingScores = true;
+                    return;
                 }
+                total += Number(input.value || 0);
             });
-            if (totalCell && selectedCount) {
-                totalCell.textContent = total;
+            if (totalCell) {
+                totalCell.textContent = hasInvalidScore ? '—' : total.toFixed(2);
             }
         }
 
         scoreInputs.forEach(function (input) {
-            input.addEventListener('change', updateScoreSheet);
+            input.addEventListener('input', function () {
+                updateScoreSheet();
+            });
+            input.addEventListener('change', function () {
+                updateScoreSheet();
+            });
         });
+        if (scoreForm) {
+            scoreForm.addEventListener('submit', function (event) {
+                updateScoreSheet();
+                if (!scoreForm.checkValidity()) {
+                    event.preventDefault();
+                    scoreForm.reportValidity();
+                }
+            });
+        }
         updateScoreSheet();
     });
 </script>
@@ -506,21 +656,11 @@ require_once dirname(__DIR__) . '/includes/header.php';
     }
     .student-details-table td span { white-space: nowrap; }
     .student-details-table .supervisor-telephone { width: 34%; }
-    .score-sheet-paper .score-key {
-        display: flex;
-        justify-content: space-around;
-        flex-wrap: wrap;
-        gap: 4px 10px;
-        margin: 4px 0 14px;
-        font-size: 11px;
-        text-align: center;
-    }
     .score-sheet-paper .assessment-table {
         margin: 0;
     }
     .assessment-table .column-number { width: 5.5%; }
     .assessment-table .column-assessment { width: 34%; }
-    .assessment-table .column-rating { width: 4.2%; }
     .assessment-table .column-score { width: 8%; }
     .assessment-table .column-remarks { width: 31.5%; }
     .evaluation-form-page .assessment-table thead th {
@@ -543,39 +683,16 @@ require_once dirname(__DIR__) . '/includes/header.php';
         font-weight: normal;
     }
     .assessment-description strong { margin-bottom: 2px; }
-    .assessment-table .rating-cell {
-        padding: 2px 0;
-        text-align: center;
-    }
-    .rating-choice {
-        position: relative;
-        display: inline-flex;
-        width: 100%;
-        min-height: 38px;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-    }
-    .rating-choice input {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        margin: 0;
-        opacity: 0;
-    }
-    .rating-choice span {
-        display: inline-flex;
-        width: 23px;
-        height: 23px;
-        align-items: center;
-        justify-content: center;
-        border: 1px solid transparent;
-        border-radius: 50%;
-        font-size: 12px;
-    }
-    .rating-choice input:checked + span { border-color: #111; font-weight: bold; }
-    .rating-choice input:focus-visible + span { outline: 2px solid #3e6291; }
     .criterion-score { text-align: center !important; font-weight: bold !important; }
+    .score-validation-error {
+        display: block;
+        color: #b42318;
+        font: 11px/1.2 Arial, sans-serif;
+        font-weight: normal !important;
+        text-align: left;
+    }
+    .score-validation-error:empty { display: none; }
+    .criterion-score input { width: 100%; min-width: 46px; box-sizing: border-box; padding: 3px; font: inherit; }
     .remarks-cell { vertical-align: top !important; }
     .remarks-cell textarea {
         display: block;
@@ -640,8 +757,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
         .student-details-table .supervisor-telephone { width: 40%; }
         .assessment-description strong { font-size: 9px; }
         .assessment-description span { font-size: 9px; }
-        .score-sheet-paper .score-key { font-size: 9px; }
-        .rating-choice span { width: 18px; height: 18px; font-size: 10px; }
         .remarks-cell textarea { font-size: 10px; }
     }
     @media print {

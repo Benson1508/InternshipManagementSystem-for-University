@@ -32,7 +32,7 @@ type Student = {
   assignment_status: string;
   assigned_at: string;
   assignment_notes: string | null;
-  periods: Array<{ period_id: number; period_label: string; start_date: string; expected_end_date: string; status: string; is_expired: boolean; completed_at: string | null; supervisor_comment: string | null }>;
+  periods: Array<{ period_id: number; period_label: string; start_date: string; expected_end_date: string; status: 'pending' | 'done' | 'inactive'; is_expired: boolean; has_started: boolean; completed_at: string | null; supervisor_comment: string | null }>;
   history: Array<{ action: string; note: string | null; created_at: string; actor_email: string | null }>;
 };
 
@@ -108,14 +108,25 @@ export default function SupervisorStudentScreen() {
         <Detail label="Assignment notes" value={student.assignment_notes} />
       </Section>
 
+      <Section title="University supervisor evaluations">
+        {[1, 2].map((supervisionNumber) => <Action
+          key={supervisionNumber}
+          label={`${supervisionNumber === 1 ? 'First' : 'Second'} supervision evaluation`}
+          onPress={() => router.push({
+            pathname: '/supervisor-evaluate',
+            params: { internshipId: String(student.internship_id), supervisionNumber: String(supervisionNumber) },
+          })}
+        />)}
+      </Section>
+
       <Section title={`Supervision periods · ${student.periods.length}`}>
         {!student.periods.length ? <Text style={styles.emptySection}>No supervision periods have been set up.</Text> : null}
         {student.periods.map((period) => <View key={period.period_id} style={styles.period}>
-          <View style={styles.periodHead}><Text style={styles.periodTitle}>{period.period_label}</Text><Text style={[styles.periodStatus, period.status === 'done' ? styles.done : period.is_expired ? styles.expired : styles.pending]}>{period.status === 'done' ? 'Confirmed' : period.is_expired ? 'Expired — unconfirmed' : 'Pending'}</Text></View>
+          <View style={styles.periodHead}><Text style={styles.periodTitle}>{period.period_label}</Text><Text style={[styles.periodStatus, period.status === 'done' ? styles.done : period.is_expired ? styles.expired : styles.pending]}>{period.status === 'done' ? 'Confirmed' : period.status === 'inactive' ? 'Inactive — admin extension required' : period.is_expired ? 'Expired — admin extension required' : 'Pending'}</Text></View>
           <Text style={styles.meta}>{period.start_date} to {period.expected_end_date}</Text>
           {period.completed_at ? <Text style={styles.meta}>Confirmed {period.completed_at}</Text> : null}
           {period.supervisor_comment ? <Text style={styles.comment}>{period.supervisor_comment}</Text> : null}
-          {period.is_expired && period.status !== 'done' ? <Text style={styles.expiredHint}>The confirmation period has ended.</Text> : <Pressable accessibilityRole="button" disabled={period.is_expired} onPress={() => router.push({ pathname: '/supervisor-confirm', params: { periodId: String(period.period_id) } })} style={[styles.periodAction, period.is_expired && styles.disabled]}><Text style={styles.actionText}>{period.status === 'done' ? 'View / reopen' : 'Confirm supervision'}</Text></Pressable>}
+          {period.status !== 'done' && (period.is_expired || !period.has_started) ? <Text style={styles.expiredHint}>{period.status === 'inactive' ? 'Only an administrator can extend this supervision period.' : period.is_expired ? 'The confirmation period has ended. Contact an administrator for an extension.' : `Confirmation will be available on or after ${period.start_date}.`}</Text> : <Pressable accessibilityRole="button" disabled={period.is_expired} onPress={() => router.push({ pathname: '/supervisor-confirm', params: { periodId: String(period.period_id) } })} style={[styles.periodAction, period.is_expired && styles.disabled]}><Text style={styles.actionText}>{period.status === 'done' ? 'View / reopen' : 'Confirm supervision'}</Text></Pressable>}
         </View>)}
       </Section>
 

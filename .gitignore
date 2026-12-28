@@ -7,6 +7,9 @@
 /vendor/
 composer.phar
 
+# JavaScript dependencies
+/node_modules/
+
 # Runtime and generated files
 /.expo/
 /cache/*
@@ -16,6 +19,9 @@ composer.phar
 
 # User uploads and generated documents
 /uploads/*
+!/uploads/employer_acceptance_templates/
+/uploads/employer_acceptance_templates/*
+!/uploads/employer_acceptance_templates/.htaccess
 /public/uploads/*
 !/public/uploads/evaluations/
 /public/uploads/evaluations/*

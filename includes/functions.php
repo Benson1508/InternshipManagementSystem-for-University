@@ -43,6 +43,10 @@ function validateDate($date) {
     return $d && $d->format('Y-m-d') === $date;
 }
 
+function validateDateNotInPast($date) {
+    return is_string($date) && validateDate($date) && $date >= date('Y-m-d');
+}
+
 /**
  * Validate file upload
  */
@@ -855,7 +859,7 @@ function getEmployerStats($employerId) {
 
     $stats['evaluations_submitted'] = dbCount(
         'evaluations',
-        'employer_id = ?',
+        'employer_id = ? AND (status IS NULL OR status != "draft")',
         [$employerId]
     );
 
@@ -878,6 +882,11 @@ function getAcademicYear($date = null) {
     } else {
         return ($year - 1) . '/' . $year;
     }
+}
+
+function getCurrentCalendarAcademicYear() {
+    $currentYear = (int)date('Y');
+    return $currentYear . '/' . ($currentYear + 1);
 }
 
 function randomString($length = 32) {

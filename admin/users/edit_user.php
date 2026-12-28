@@ -690,7 +690,7 @@ function resetPassword(userId) {
     if (!confirm('Reset the password for this user? They will be forced to change it on next login.')) return;
 
     var resultDiv = document.getElementById('resetPasswordResult');
-    resultDiv.innerHTML = '<div style="color: var(--secondary-text);">⏳ Generating new password...</div>';
+    resultDiv.innerHTML = '<div style="color: var(--secondary-text);">Generating new password...</div>';
 
     var btn = document.querySelector('.reset-password-section .btn');
     btn.disabled = true;

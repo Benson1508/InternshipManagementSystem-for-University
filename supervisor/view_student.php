@@ -428,9 +428,10 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <?php else: ?>
                 <?php foreach ($periods as $p):
                     $isDone = ($p['status'] === 'done');
-                    $isExpired = !$isDone && isSupervisionPeriodExpired($p['expected_end_date'] ?? null);
+                    $isInactive = ($p['status'] === 'inactive');
+                    $isExpired = !$isDone && ($isInactive || isSupervisionPeriodExpired($p['expected_end_date'] ?? null));
                 ?>
-                    <div class="period-row <?php echo $isDone ? 'period-done' : 'period-pending'; ?>">
+                    <div class="period-row <?php echo $isDone ? 'period-done' : ($isExpired ? 'period-expired' : 'period-pending'); ?>">
                         <div class="period-main">
                             <div class="period-heading">
                                 <span class="period-num"><?php echo (int)$p['period_number']; ?></span>
@@ -438,7 +439,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                     <?php echo htmlspecialchars($p['period_label']); ?>
                                 </span>
                                 <span class="period-badge <?php echo $isDone ? 'badge-done' : ($isExpired ? 'badge-expired' : 'badge-pending'); ?>">
-                                    <?php echo $isDone ? 'Done' : ($isExpired ? 'Expired — unconfirmed' : '⏳ Pending'); ?>
+                                    <?php echo $isDone ? 'Done' : ($isInactive ? 'Inactive — admin extension required' : ($isExpired ? 'Expired — admin extension required' : 'Pending')); ?>
                                 </span>
                             </div>
                             <div class="period-dates">
@@ -465,8 +466,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
                         <div class="period-actions">
                             <?php if ($isExpired): ?>
-                                <span class="btn btn-secondary btn-sm" aria-disabled="true" title="The confirmation period has ended">
-                                    Period ended
+                                <span class="btn btn-secondary btn-sm" aria-disabled="true" title="Only an administrator can extend this period">
+                                    <?php echo $isInactive ? 'Inactive — contact admin' : 'Period ended — contact admin'; ?>
                                 </span>
                             <?php else: ?>
                                 <a href="<?php echo BASE_URL; ?>/supervisor/confirm_supervision.php?period_id=<?php echo (int)$p['period_id']; ?>"
@@ -499,7 +500,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             <?php
                             switch ($h['action']) {
                                 case 'confirmed': echo ''; break;
-                                case 'reopened':  echo '↩'; break;
+                                case 'reopened':  echo ''; break;
                                 default:          echo '•';
                             }
                             ?>

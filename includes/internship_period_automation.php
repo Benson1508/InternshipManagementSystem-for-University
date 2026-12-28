@@ -9,8 +9,8 @@ if (!function_exists('processSharedInternshipPeriodAutomation')) {
                  FROM information_schema.columns
                  WHERE table_schema = DATABASE()
                    AND table_name = 'internship_period_schedules'
-                   AND column_name = 'reminder_sent_at'"
-            ) !== 1) {
+                   AND column_name IN ('reminder_sent_at', 'started_notifications_sent_at')"
+            ) !== 2) {
             throw new RuntimeException('Shared internship period automation database updates are not installed.');
         }
 
@@ -19,12 +19,14 @@ if (!function_exists('processSharedInternshipPeriodAutomation')) {
         $reminderMessage = 'Your internship is scheduled to begin in two days. Prepare to attend your placement and complete your weekly logbook throughout the internship. Submit each logbook on the system as instructed.';
         $remindersQueued = 0;
         $notificationsCreated = 0;
+        $startEmailsQueued = 0;
         $started = 0;
 
         dbBeginTransaction();
         try {
             $period = dbFetchOne(
-                "SELECT schedule_id, start_date, end_date, started_at, reminder_sent_at
+                "SELECT schedule_id, start_date, end_date, started_at, reminder_sent_at,
+                        started_notifications_sent_at
                  FROM internship_period_schedules
                  WHERE is_current = 1
                  ORDER BY schedule_id DESC
@@ -117,13 +119,95 @@ if (!function_exists('processSharedInternshipPeriodAutomation')) {
 
             if ($period && empty($period['started_at']) && $period['start_date'] <= $today) {
                 $startedAt = $period['start_date'] . ' 00:00:00';
-                dbUpdate(
-                    'internship_period_schedules',
-                    ['started_at' => $startedAt, 'started_by' => null],
-                    'schedule_id = ? AND is_current = 1 AND started_at IS NULL',
-                    [(int)$period['schedule_id']]
+                $startUpdate = dbExecute(
+                    "UPDATE internship_period_schedules
+                     SET started_at = ?, started_by = NULL
+                     WHERE schedule_id = ? AND is_current = 1 AND started_at IS NULL",
+                    [$startedAt, (int)$period['schedule_id']]
                 );
+                if ($startUpdate->rowCount() !== 1) {
+                    throw new RuntimeException('Could not automatically start the shared internship period.');
+                }
+                $period['started_at'] = $startedAt;
                 $started = 1;
+            }
+
+            if ($period && $period['start_date'] <= $today
+                && !empty($period['started_at'])
+                && empty($period['started_notifications_sent_at'])) {
+                $recipients = dbFetchAll(
+                    "SELECT user_id, email, full_name, role
+                     FROM users
+                     WHERE role IN ('admin', 'employer', 'student', 'supervisor')
+                       AND status = 'active'
+                       AND is_deleted = 0
+                     ORDER BY user_id"
+                );
+                $dashboardPaths = [
+                    'admin' => '/admin/dashboard.php',
+                    'employer' => '/employer/dashboard.php',
+                    'student' => '/student/dashboard.php',
+                    'supervisor' => '/supervisor/dashboard.php',
+                ];
+                $scheduledDate = formatDate($period['start_date'], 'd M Y');
+                $subject = 'The internship period has started';
+                $notificationMessage = 'The shared internship period has started. Scheduled start date: ' .
+                    $scheduledDate . '. Visit your dashboard for details.';
+
+                foreach ($recipients as $recipient) {
+                    $userId = (int)$recipient['user_id'];
+                    $dashboardPath = $dashboardPaths[$recipient['role']] ?? null;
+                    if ($dashboardPath === null) {
+                        throw new RuntimeException('An active user has no supported dashboard role.');
+                    }
+                    $dashboardUrl = BASE_URL . $dashboardPath;
+
+                    $notificationId = dbInsert('notifications', [
+                        'user_id' => $userId,
+                        'message' => $notificationMessage,
+                        'link' => $dashboardUrl,
+                        'is_read' => 0,
+                        'created_at' => date('Y-m-d H:i:s'),
+                    ]);
+                    if (!$notificationId) {
+                        throw new RuntimeException('Could not create an internship-start dashboard notification.');
+                    }
+                    $notificationsCreated++;
+
+                    if (filter_var($recipient['email'], FILTER_VALIDATE_EMAIL)) {
+                        $recipientName = trim((string)$recipient['full_name']);
+                        if ($recipientName === '') {
+                            $recipientName = 'there';
+                        }
+                        $safeName = htmlspecialchars($recipientName, ENT_QUOTES, 'UTF-8');
+                        $safeDate = htmlspecialchars($scheduledDate, ENT_QUOTES, 'UTF-8');
+                        $safeDashboardUrl = htmlspecialchars($dashboardUrl, ENT_QUOTES, 'UTF-8');
+                        $body = '<p>Hello ' . $safeName . ',</p>' .
+                            '<p>The shared internship period has started. Scheduled start date: <strong>' .
+                            $safeDate . '</strong>.</p>' .
+                            '<p>View your dashboard: <a href="' . $safeDashboardUrl . '">' .
+                            $safeDashboardUrl . '</a></p>';
+                        $altBody = 'Hello ' . $recipientName . ",\n\n" .
+                            'The shared internship period has started. Scheduled start date: ' .
+                            $scheduledDate . ".\n\n" . $dashboardUrl;
+                        if (queueEmail($recipient['email'], $subject, $body, $altBody) <= 0) {
+                            throw new RuntimeException('Could not queue an internship-start email.');
+                        }
+                        $startEmailsQueued++;
+                    } else {
+                        error_log('Internship-start email skipped for user ' . $userId . ': invalid email address.');
+                    }
+                }
+
+                $notificationMarkerUpdate = dbExecute(
+                    "UPDATE internship_period_schedules
+                     SET started_notifications_sent_at = ?
+                     WHERE schedule_id = ? AND started_notifications_sent_at IS NULL",
+                    [date('Y-m-d H:i:s'), (int)$period['schedule_id']]
+                );
+                if ($notificationMarkerUpdate->rowCount() !== 1) {
+                    throw new RuntimeException('Could not mark internship-start notifications as queued.');
+                }
             }
 
             if (!dbCommit()) {
@@ -137,6 +221,7 @@ if (!function_exists('processSharedInternshipPeriodAutomation')) {
         return [
             'reminders_queued' => $remindersQueued,
             'notifications_created' => $notificationsCreated,
+            'start_emails_queued' => $startEmailsQueued,
             'periods_started' => $started,
         ];
     }

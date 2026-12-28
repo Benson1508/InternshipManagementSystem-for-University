@@ -20,6 +20,7 @@ require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 $search   = isset($_GET['search'])   ? trim($_GET['search'])   : '';
 $industry = isset($_GET['industry']) ? trim($_GET['industry']) : '';
 $status   = isset($_GET['status'])   ? trim($_GET['status'])   : '';
+$verification = isset($_GET['verification']) ? trim($_GET['verification']) : '';
 $sort     = isset($_GET['sort'])     ? trim($_GET['sort'])     : 'company_name';
 $order    = isset($_GET['order']) && $_GET['order'] === 'desc' ? 'DESC' : 'ASC';
 $page     = isset($_GET['page'])     ? (int)$_GET['page']      : 1;
@@ -49,6 +50,10 @@ if (!empty($industry)) {
 if (!empty($status)) {
     $whereConditions[] = "u.status = ?";
     $params[] = $status;
+}
+if (in_array($verification, ['unverified', 'pending', 'verified', 'rejected'], true)) {
+    $whereConditions[] = 'e.profile_verification_status = ?';
+    $params[] = $verification;
 }
 
 $whereClause = "WHERE " . implode(" AND ", $whereConditions);
@@ -143,8 +148,19 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     </select>
                 </div>
 
+                <div class="filter-wrapper">
+                    <select name="verification" class="form-control" onchange="this.form.submit()">
+                        <option value="">All profile verification</option>
+                        <?php foreach (['unverified' => 'Not verified', 'pending' => 'Awaiting review', 'verified' => 'Verified', 'rejected' => 'Changes requested'] as $value => $label): ?>
+                            <option value="<?php echo $value; ?>" <?php echo $verification === $value ? 'selected' : ''; ?>>
+                                <?php echo htmlspecialchars($label); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
                 <div class="filter-actions">
-                    <?php if (!empty($search) || !empty($industry) || !empty($status)): ?>
+                    <?php if (!empty($search) || !empty($industry) || !empty($status) || !empty($verification)): ?>
                         <a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php" class="btn btn-secondary">
                             Clear Filters
                         </a>
@@ -183,6 +199,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         <th>Contact</th>
                         <th>Internships</th>
                         <th>Status</th>
+                        <th>Profile verification</th>
                         <th>Actions</th>
                     </tr>
                 </thead>
@@ -232,8 +249,14 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                 <?php endif; ?>
                             </td>
                             <td>
+                                <?php $profileStatus = $employer['profile_verification_status'] ?? 'unverified'; ?>
+                                <span class="status-badge <?php echo htmlspecialchars($profileStatus); ?>">
+                                    <?php echo htmlspecialchars(ucfirst($profileStatus)); ?>
+                                </span>
+                            </td>
+                            <td>
                                 <div class="action-buttons">
-                                    <a href="<?php echo BASE_URL; ?>/admin/employers/view_employer.php?id=<?php echo $employer['employer_id']; ?>"
+                                    <a href="<?php echo BASE_URL; ?>/admin/users/view_user.php?id=<?php echo (int)$employer['user_id']; ?>"
                                        class="action-icon" title="View employer" aria-label="View employer">
                                         <span class="btn-icon" aria-hidden="true"><?php echo navIcon('eye'); ?></span>
                                     </a>
@@ -252,7 +275,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                             <span class="btn-icon" aria-hidden="true"><?php echo navIcon('play'); ?></span>
                                         </button>
                                     <?php endif; ?>
-                                    <button onclick="deleteEmployer(<?php echo $employer['user_id']; ?>, '<?php echo htmlspecialchars($employer['company_name']); ?>')"
+                                    <button onclick="deleteEmployer(<?php echo (int)$employer['user_id']; ?>, <?php echo json_encode($employer['company_name'], JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP); ?>)"
                                             class="action-icon" title="Delete employer" aria-label="Delete employer">
                                         <span class="btn-icon" aria-hidden="true"><?php echo navIcon('trash'); ?></span>
                                     </button>
@@ -565,11 +588,10 @@ function toggleStatus(userId, newStatus, companyName) {
 }
 
 function deleteEmployer(userId, companyName) {
-    if (!confirm('Are you sure you want to delete "' + companyName + '"? This action cannot be undone.')) return;
-    if (!confirm('Are you absolutely sure? All associated data will be soft-deleted.')) return;
+    if (!confirm('Are you sure you want to permanently delete "' + companyName + '" and its associated data? This action cannot be undone.')) return;
 
     var xhr = new XMLHttpRequest();
-    xhr.open('POST', '<?php echo BASE_URL; ?>/admin/users/ajax_delete_user.php', true);
+    xhr.open('POST', '<?php echo BASE_URL; ?>/admin/employers/ajax_delete_employer.php', true);
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.onload = function() {
         if (xhr.status === 200) {

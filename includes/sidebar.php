@@ -363,7 +363,7 @@ function isSidebarActive($page, $dir = null) {
         <div class="sidebar-section">
             <a href="<?php echo BASE_URL; ?>/public/student/my_evaluation.php" 
                class="sidebar-link <?php echo isSidebarActive('my_evaluation.php') ? 'active' : ''; ?>">
-                <span class="sidebar-icon">⭐</span>
+                <span class="sidebar-icon"></span>
                 <span class="sidebar-label">My Evaluation</span>
             </a>
         </div>

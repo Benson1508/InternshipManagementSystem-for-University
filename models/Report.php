@@ -150,12 +150,13 @@ class Report {
         
         if ($result) {
             // Log the action
+            $updatedStatus = $updateData['status'] ?? 'changed';
             logAction(
                 $_SESSION['user_id'] ?? null,
                 'updated_report',
                 'report',
                 $this->report_id,
-                "Updated report status to: {$updateData['status'] ?? 'changed'}"
+                "Updated report status to: " . $updatedStatus
             );
             
             $this->load($this->report_id);

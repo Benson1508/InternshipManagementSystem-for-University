@@ -84,6 +84,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'bulk_
             ) {
                 throw new BulkAssignmentException('This opportunity is missing valid dates, location, or workplace supervisor details. Update the opportunity before assigning students.');
             }
+            $assignmentStartDate = $sharedInternshipPeriod['start_date'] ?? $opportunity['start_date'];
+            $assignmentEndDate = $sharedInternshipPeriod['end_date'] ?? $opportunity['end_date'];
+            if (!validateDateNotInPast($assignmentStartDate) || !validateDateNotInPast($assignmentEndDate)) {
+                throw new BulkAssignmentException('The internship period must start and end today or later. Update the internship period before assigning students.');
+            }
             if ($facultyScope !== null && $eligibleCount === 0) {
                 throw new BulkAssignmentException('There are no eligible students in your faculty to assign.');
             }
@@ -106,8 +111,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'bulk_
                     'title' => $opportunity['title'],
                     'description' => $opportunity['description'],
                     'academic_year' => $opportunity['academic_year'],
-                    'start_date' => $sharedInternshipPeriod['start_date'] ?? $opportunity['start_date'],
-                    'end_date' => $sharedInternshipPeriod['end_date'] ?? $opportunity['end_date'],
+                    'start_date' => $assignmentStartDate,
+                    'end_date' => $assignmentEndDate,
                     'location' => $opportunity['location'],
                     'supervisor_name' => $opportunity['supervisor_name'],
                     'supervisor_email' => $opportunity['supervisor_email'],

@@ -302,6 +302,7 @@ export function getStudentDashboard() {
     };
     stats: Record<string, number>;
     journey: { status: string; progress: number };
+    next_steps: Array<{ key: string; title: string; description: string; complete: boolean; progress: number; route: string }>;
     applications: Array<{ application_id: number; company_name: string; title: string; status: string }>;
   }>('student/dashboard.php');
 }
@@ -335,6 +336,13 @@ export function getAdminDashboard() {
     monthly_activity: Array<{ month: string; internships: number; students: number }>;
     recent_activities: Array<Record<string, string | number | null>>;
     combined_marks_preview: Array<Record<string, string | number | null>>;
+    attendance_summary: {
+      available: boolean;
+      present_today: number;
+      absent_today: number;
+      needs_review: number;
+      average_attendance: number;
+    };
   }>('admin/dashboard.php');
 }
 
@@ -357,6 +365,7 @@ export function updateAdminEvaluation(evaluationId: number, action: 'approved' |
   });
 }
 
+export type EvaluationFormType = 'employer' | 'university_supervisor' | 'presentation';
 export function getAdminManageOptions() {
   return request<{ faculties: Array<Record<string, string | number>>; courses: Array<{ course: string }>; employers: Array<Record<string, string | number>>; students: Array<Record<string, string | number>>; opportunities: Array<Record<string, string | number>>; placements: Array<Record<string, string | number>>; eligible_student_count: number; permissions: { can_manage_faculties: boolean; can_create_employers: boolean; can_manage_supervisors: boolean; can_manage_opportunities: boolean } }>('admin/manage.php');
 }
@@ -571,6 +580,49 @@ export function getStudentOpportunities(search = '') {
   return request<{ opportunities: Array<Record<string, string | number | boolean | null>>; has_active_internship: boolean }>(`student/opportunities.php${search ? `?search=${encodeURIComponent(search)}` : ''}`);
 }
 
+export function toggleSavedStudentOpportunity(opportunityId: number) {
+  return request<{ saved: boolean; message: string }>('student/opportunities.php', {
+    method: 'POST',
+    body: JSON.stringify({ opportunity_id: opportunityId }),
+  });
+}
+
+export function getStudentLogbooks() {
+  return request<{ internships: Array<Record<string, string | number>>; drafts: Array<Record<string, string | number | object>> }>('student/logbooks.php');
+}
+
+export function saveStudentLogbookDraft(draft: { internship_id: number; week_number: number; record_date: string; payload: Record<string, unknown> }) {
+  return request<{ message: string }>('student/logbooks.php', { method: 'POST', body: JSON.stringify(draft) });
+}
+
+export function getStudentAttendance() {
+  return request<{ summary: Record<string, number>; records: Array<Record<string, string | number | null>>; requests: Array<Record<string, string | number | null>> }>('student/attendance.php');
+}
+
+export function submitStudentAttendanceRequest(requestData: { attendance_date: string; request_type: 'time_correction' | 'excused'; request_note: string; check_in_time?: string; check_out_time?: string }) {
+  return request<{ message: string }>('student/attendance.php', { method: 'POST', body: JSON.stringify(requestData) });
+}
+
+export function getStudentSupport() {
+  type StudentSupportReply = { reply_body: string; created_at: string; admin_name: string | null };
+  return request<{
+    requests: Record<string, string | number | null | StudentSupportReply[]>[];
+    faqs: { question: string; answer: string }[];
+  }>('student/support.php');
+}
+
+export function submitStudentSupport(requestData: { subject: string; category: string; message: string }) {
+  return request<{ message: string }>('student/support.php', { method: 'POST', body: JSON.stringify(requestData) });
+}
+
+export function getStudentPortfolio() {
+  return request<{ student: Record<string, string | number | null>; entries: Array<Record<string, string | number | null>>; internships: Array<Record<string, string | number | null>>; completed_count: number }>('student/portfolio.php');
+}
+
+export function addStudentPortfolioEntry(entry: { entry_type: 'achievement' | 'project' | 'skill' | 'certificate' | 'reflection'; title: string; description: string; occurred_on?: string }) {
+  return request<{ message: string }>('student/portfolio.php', { method: 'POST', body: JSON.stringify(entry) });
+}
+
 export function getStudentApplications() {
   return request<{ applications: Array<Record<string, string | number | null>> }>('student/applications.php');
 }
@@ -665,7 +717,13 @@ export function getStudentInternships() {
 }
 
 export function getStudentPlacements() {
-  return request<{ placements: Array<Record<string, string | number | null>>; pending: boolean }>('student/placements.php');
+  return request<{
+    placements: Record<string, string | number | null>[];
+    pending: boolean;
+    current_academic_year: string;
+    scheduled_period: { start_date: string; end_date: string } | null;
+    can_submit_placement: boolean;
+  }>('student/placements.php');
 }
 
 export function submitStudentPlacement(form: FormData) {
@@ -713,6 +771,14 @@ export function getEmployerDashboard() {
 
 export function getSupervisorDashboard() {
   return request<{
+    is_faculty_admin: boolean;
+    attendance_summary: {
+      available: boolean;
+      present_today: number;
+      absent_today: number;
+      needs_review: number;
+      average_attendance: number;
+    } | null;
     supervisor: {
       full_name: string;
       title: string | null;
@@ -745,8 +811,9 @@ export type SupervisorPeriod = {
   period_label: string;
   start_date: string;
   expected_end_date: string;
-  status: 'pending' | 'done';
+  status: 'pending' | 'done' | 'inactive';
   is_expired: boolean;
+  has_started: boolean;
   completed_at: string | null;
   supervisor_comment: string | null;
 };
@@ -800,6 +867,54 @@ export function getSupervisorStudent(internshipId: number) {
     company_address: string | null;
     history: Array<{ action: string; note: string | null; created_at: string; actor_email: string | null }>;
   } }>(`supervisor/student.php?internship_id=${encodeURIComponent(String(internshipId))}`);
+}
+
+export type SupervisorEvaluationResponse = {
+  assignment: {
+    internship_id: number;
+    student_id: number;
+    student_name: string;
+    student_number: string;
+    registration_number: string | null;
+    course: string | null;
+    faculty_name: string | null;
+    company_name: string;
+    internship_title: string;
+    location: string | null;
+  };
+  supervisor: { full_name: string; phone: string | null };
+  supervision_number: 1 | 2;
+  supervision_label: string;
+  form_template_id: number | null;
+  form: EvaluationFormTemplate;
+  evaluation: {
+    evaluation_id: number;
+    status: 'draft' | 'pending' | 'approved' | 'rejected';
+    review_reason: string | null;
+    general_remarks: string | null;
+    responses: Record<string, { score: string; remark: string }>;
+  } | null;
+  can_submit: boolean;
+};
+
+export function getSupervisorEvaluation(internshipId: number, supervisionNumber: 1 | 2) {
+  return request<SupervisorEvaluationResponse>(
+    `supervisor/evaluation.php?internship_id=${encodeURIComponent(String(internshipId))}&supervision_number=${supervisionNumber}`,
+  );
+}
+
+export function submitSupervisorEvaluation(data: {
+  internship_id: number;
+  supervision_number: 1 | 2;
+  form_template_id: number | null;
+  scores: Record<string, number>;
+  remarks: Record<string, string>;
+  general_remarks: string;
+}) {
+  return request<{ message: string; evaluation_id: number; status: string }>('supervisor/evaluation.php', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export function getSupervisorPeriod(periodId: number) {
@@ -875,13 +990,75 @@ type EmployerOpportunityInput = {
   supervisor_email: string;
   status?: 'open' | 'closed';
 };
+export type EvaluationFormCriterion = {
+  id: string;
+  label: string;
+  description: string;
+  max_marks: number;
+};
+export type EvaluationFormTemplate = {
+  title: string;
+  instructions: string;
+  criteria: EvaluationFormCriterion[];
+};
+export type AdminEvaluationFormTemplateResponse = {
+  form_type: EvaluationFormType;
+  form_label: string;
+  scope_faculty_id: number;
+  published_scope_faculty_id: number;
+  form_template_id: number | null;
+  version: number;
+  template: EvaluationFormTemplate;
+  admin_scope: 'main' | 'faculty';
+  faculties: Array<{ faculty_id: number; faculty_name: string }>;
+};
+
+export function getAdminEvaluationFormTemplate(formType: EvaluationFormType, scopeFacultyId = 0) {
+  const query = new URLSearchParams({
+    form_type: formType,
+    scope_faculty_id: String(scopeFacultyId),
+  });
+  return request<AdminEvaluationFormTemplateResponse>(`admin/evaluation_form_templates.php?${query.toString()}`);
+}
+
+export function publishAdminEvaluationFormTemplate(
+  formType: EvaluationFormType,
+  scopeFacultyId: number,
+  template: EvaluationFormTemplate,
+) {
+  return request<{
+    message: string;
+    form_template_id: number;
+    version: number;
+    template: EvaluationFormTemplate;
+  }>('admin/evaluation_form_templates.php', {
+    method: 'POST',
+    body: JSON.stringify({ form_type: formType, scope_faculty_id: scopeFacultyId, template }),
+  });
+}
+export type EmployerEvaluationHistoryRow = Record<string, unknown> & {
+  assessment_form?: EvaluationFormTemplate;
+  assessment_scores?: string | null;
+  assessment_responses_json?: string | null;
+  assessment_total_score?: number | string | null;
+};
+export type EligibleEmployerInternship = {
+  internship_id: number;
+  student_id: number;
+  student_name: string;
+  student_number: string;
+  internship_title: string;
+  assessment_template_id: number | null;
+  assessment_form: EvaluationFormTemplate;
+};
 type EmployerEvaluationInput = {
   internship_id: number;
   student_id: number;
   evaluation_date: string;
   supervisor_name: string;
   supervisor_signature: string;
-  assessment_scores: Record<string, number | 'not_tested'>;
+  form_template_id: number | null;
+  assessment_scores: Record<string, number>;
 };
 
 function employerQuery(filters: EmployerFilters) {
@@ -955,7 +1132,7 @@ export function getEmployerStudents(filters: EmployerFilters = {}) {
 }
 
 export function getEmployerEligibleInternships() {
-  return request<{ eligible_internships: Array<Record<string, string | number>> }>('employer/evaluate_student.php');
+  return request<{ eligible_internships: EligibleEmployerInternship[] }>('employer/evaluate_student.php');
 }
 
 export function submitEmployerEvaluation(data: EmployerEvaluationInput) {
@@ -967,7 +1144,7 @@ export function submitEmployerEvaluation(data: EmployerEvaluationInput) {
 
 export function getEmployerEvaluationHistory(filters: EmployerFilters = {}) {
   return request<{
-    evaluations: Array<Record<string, string | number | null>>;
+    evaluations: EmployerEvaluationHistoryRow[];
     status_counts: Record<string, number>;
     pagination: { page: number; per_page: number; total: number; total_pages: number };
   }>(`employer/evaluation_history.php${employerQuery(filters)}`);

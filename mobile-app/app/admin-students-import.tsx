@@ -29,7 +29,12 @@ export default function AdminStudentsImportScreen() {
   const chooseFile = async () => {
     setError('');
     const selection = await DocumentPicker.getDocumentAsync({
-      type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel'],
+      type: [
+        'text/csv',
+        'text/comma-separated-values',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ],
       copyToCacheDirectory: true,
     });
     if (!selection.canceled && selection.assets[0]) {
@@ -42,11 +47,11 @@ export default function AdminStudentsImportScreen() {
 
   const upload = async (action: 'preview' | 'import') => {
     if (!file) {
-      setError('Choose a student CSV file first.');
+      setError('Choose a student CSV or Excel file first.');
       return;
     }
-    if (!file.name.toLowerCase().endsWith('.csv')) {
-      setError('Only CSV files are supported for student imports.');
+    if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
+      setError('Choose a CSV or Excel workbook (.xlsx or .xls).');
       return;
     }
     if (file.size !== undefined && file.size > 5 * 1024 * 1024) {
@@ -76,19 +81,19 @@ export default function AdminStudentsImportScreen() {
       <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.back}><Text style={styles.backText}>Back to admin management</Text></Pressable>
       <Text style={styles.kicker}>ADMIN MANAGEMENT</Text>
       <Text style={styles.title}>Bulk upload students</Text>
-      <Text style={styles.subtitle}>Upload a CSV roster, review the rows, then confirm the import. Passwords are emailed to students and shown below once for your records.</Text>
+      <Text style={styles.subtitle}>Upload a CSV or Excel roster, review the rows, then confirm the import. Excel data must be on the first worksheet and contain values rather than formulas. Passwords are emailed to students and shown below once for your records.</Text>
 
       <View style={styles.section}>
-        <Text style={styles.label}>Student roster CSV</Text>
+        <Text style={styles.label}>Student roster file</Text>
         <Pressable accessibilityRole="button" onPress={chooseFile} style={styles.fileButton}>
-          <Text numberOfLines={1} style={styles.fileButtonText}>{file?.name || 'Choose CSV file'}</Text>
+          <Text numberOfLines={1} style={styles.fileButtonText}>{file?.name || 'Choose CSV or Excel file'}</Text>
         </Pressable>
-        <Text style={styles.note}>Maximum 5 MB and 500 rows. Required columns: Full Name, Email, Student Number, Registration Number, Course and Phone. Add Faculty, or choose a default faculty below.</Text>
+        <Text style={styles.note}>CSV, XLSX and XLS supported. Maximum 5 MB and 500 rows. Required columns: Full Name, Email, Student Number, Registration Number, Course and Phone. Add Faculty, or choose a default faculty below. Keep student numbers and phone cells as text or format them to preserve leading zeroes.</Text>
         {faculties.length ? <>
           <Text style={styles.label}>Default faculty</Text>
           <View style={styles.faculties}>
             <Pressable accessibilityRole="button" accessibilityState={{ selected: defaultFacultyId === 0 }} onPress={() => { setDefaultFacultyId(0); setPreview(null); }} style={[styles.faculty, defaultFacultyId === 0 && styles.facultySelected]}>
-              <Text style={[styles.facultyText, defaultFacultyId === 0 && styles.facultyTextSelected]}>Use CSV column</Text>
+              <Text style={[styles.facultyText, defaultFacultyId === 0 && styles.facultyTextSelected]}>Use file column</Text>
             </Pressable>
             {faculties.map((faculty) => <Pressable key={faculty.faculty_id} accessibilityRole="button" accessibilityState={{ selected: defaultFacultyId === faculty.faculty_id }} onPress={() => { setDefaultFacultyId(faculty.faculty_id); setPreview(null); }} style={[styles.faculty, defaultFacultyId === faculty.faculty_id && styles.facultySelected]}>
               <Text style={[styles.facultyText, defaultFacultyId === faculty.faculty_id && styles.facultyTextSelected]}>{faculty.faculty_name}</Text>
@@ -115,7 +120,7 @@ export default function AdminStudentsImportScreen() {
         </View>)}
         {preview.ready_count > 0 ? <Pressable accessibilityRole="button" disabled={loading} onPress={() => upload('import')} style={[styles.submit, loading && styles.disabled]}>
           <Text style={styles.submitText}>{loading ? 'Importing students...' : `Import ${preview.ready_count} ready students`}</Text>
-        </Pressable> : <Text style={styles.rowError}>No rows are ready to import. Correct the CSV and preview it again.</Text>}
+        </Pressable> : <Text style={styles.rowError}>No rows are ready to import. Correct the file and preview it again.</Text>}
       </View> : null}
 
       {result ? <View style={styles.resultSection}>

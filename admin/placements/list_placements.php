@@ -97,6 +97,14 @@ $totalPages = $totalPlacements > 0 ? (int)ceil($totalPlacements / $perPage) : 1;
 // Fetch placements
 // ============================================
 $sql = "SELECT p.*,
+            CASE
+                WHEN p.status = 'approved' AND p.placement_id = (
+                    SELECT MAX(latest.placement_id)
+                    FROM internship_placements latest
+                    WHERE latest.student_id = p.student_id AND latest.status = 'approved'
+                ) THEN 1
+                ELSE 0
+            END AS is_latest_approved,
             s.full_name as student_name,
             s.student_number,
             s.course,
@@ -175,7 +183,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'pending', 'page' => 1])); ?>"
            class="tab <?php echo $status === 'pending' ? 'active' : ''; ?>">
-            ⏳ Pending
+            Pending
             <span class="tab-count pending"><?php echo $statusCounts['pending']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'approved', 'page' => 1])); ?>"
@@ -307,14 +315,22 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                             <td>
                                 <div class="company-info">
                                     <div class="company-name"><?php echo htmlspecialchars($placement['company_name']); ?></div>
-                                    <div class="company-supervisor"> <?php echo htmlspecialchars($placement['supervisor_name']); ?></div>
+                                    <?php if (!empty($placement['supervisor_name'])): ?>
+                                        <div class="company-supervisor"><?php echo htmlspecialchars($placement['supervisor_name']); ?></div>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                             <td>
                                 <div class="period-info">
-                                    <div><?php echo formatDate($placement['start_date'], 'd M Y'); ?></div>
-                                    <div class="period-end">→ <?php echo formatDate($placement['end_date'], 'd M Y'); ?></div>
-                                    <div class="period-year"><?php echo htmlspecialchars($placement['academic_year']); ?></div>
+                                    <?php if (!empty($placement['start_date']) && !empty($placement['end_date'])): ?>
+                                        <div><?php echo formatDate($placement['start_date'], 'd M Y'); ?></div>
+                                        <div class="period-end">→ <?php echo formatDate($placement['end_date'], 'd M Y'); ?></div>
+                                    <?php else: ?>
+                                        <div>Awaiting admin schedule</div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($placement['academic_year'])): ?>
+                                        <div class="period-year"><?php echo htmlspecialchars($placement['academic_year']); ?></div>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                             <td>
@@ -344,6 +360,25 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                            class="btn btn-sm btn-primary" title="Review">
                                             
                                         </a>
+                                    <?php endif; ?>
+                                    <?php if ($placement['status'] === 'approved'): ?>
+                                        <?php if ((int)$placement['is_latest_approved'] !== 1): ?>
+                                            <span class="btn btn-sm btn-secondary" aria-label="Historical approved placement">
+                                                Historical
+                                            </span>
+                                        <?php elseif ((int)$placement['resubmission_allowed'] === 1): ?>
+                                            <span class="btn btn-sm btn-success" aria-label="One-time resubmission is enabled">
+                                                Resubmission enabled
+                                            </span>
+                                        <?php else: ?>
+                                            <form method="POST" action="<?php echo BASE_URL; ?>/admin/placements/allow_resubmission.php">
+                                                <?php echo csrfField(); ?>
+                                                <input type="hidden" name="placement_id" value="<?php echo (int)$placement['placement_id']; ?>">
+                                                <button type="submit" class="btn btn-sm btn-warning">
+                                                    Allow resubmission
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
                                     <?php endif; ?>
                                     <?php if (!empty($placement['acceptance_letter'])): ?>
                                         <a href="<?php echo PUBLIC_URL; ?>/uploads/placements/<?php echo rawurlencode($placement['acceptance_letter']); ?>"

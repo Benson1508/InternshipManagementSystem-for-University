@@ -3,6 +3,7 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/middleware/verify_token.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 require_once dirname(__DIR__, 2) . '/includes/university_evaluations.php';
+require_once dirname(__DIR__, 2) . '/includes/attendance_reporting.php';
 
 $token = requireApiUser();
 if (empty($token['is_admin'])) {
@@ -13,6 +14,7 @@ $facultyId = ($token['admin_scope'] ?? null) === 'faculty'
     ? (int)($token['faculty_id'] ?? 0)
     : null;
 $isMainAdmin = $facultyId === null;
+$attendanceSummary = getAttendanceDashboardSummary($facultyId);
 $scopeSql = $facultyId === null ? '' : ' AND s.faculty_id = ?';
 $scopeParams = $facultyId === null ? [] : [$facultyId];
 $scopePlacementSql = $facultyId === null ? '' : ' AND p.faculty_id = ?';
@@ -232,4 +234,5 @@ apiJson([
     'monthly_activity' => $monthlyActivity,
     'recent_activities' => $recentActivities,
     'combined_marks_preview' => $combinedMarksPreview,
+    'attendance_summary' => $attendanceSummary,
 ]);

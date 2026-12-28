@@ -21,6 +21,10 @@ $facultyScope = getFacultyScope();
 $isMainAdmin = isMainAdmin();
 $status = isset($_GET['status']) && is_string($_GET['status']) ? trim($_GET['status']) : '';
 $search = isset($_GET['search']) && is_string($_GET['search']) ? trim($_GET['search']) : '';
+$academicYear = isset($_GET['academic_year']) && is_string($_GET['academic_year'])
+    && preg_match('/^\d{4}\/\d{4}$/D', trim($_GET['academic_year']))
+    ? trim($_GET['academic_year'])
+    : '';
 $page = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
 $perPage = 50;
 
@@ -31,10 +35,15 @@ if ($isMainAdmin) {
 } elseif ($facultyScope !== null) {
     $conditions[] = 'ue.faculty_id = ?';
     $params[] = (int)$facultyScope;
+    $conditions[] = "ue.status <> 'draft'";
     if (in_array($status, ['pending', 'approved', 'rejected'], true)) {
         $conditions[] = 'ue.status = ?';
         $params[] = $status;
     }
+}
+if ($academicYear !== '') {
+    $conditions[] = 'i.academic_year = ?';
+    $params[] = $academicYear;
 }
 if ($search !== '') {
     $conditions[] = '(s.full_name LIKE ? OR s.student_number LIKE ? OR s.registration_number LIKE ? OR us.full_name LIKE ? OR i.title LIKE ?)';
@@ -115,6 +124,9 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
     <form method="GET" class="search-form">
         <?php if (!$isMainAdmin && $status !== ''): ?>
             <input type="hidden" name="status" value="<?php echo htmlspecialchars($status); ?>">
+        <?php endif; ?>
+        <?php if ($academicYear !== ''): ?>
+            <input type="hidden" name="academic_year" value="<?php echo htmlspecialchars($academicYear, ENT_QUOTES, 'UTF-8'); ?>">
         <?php endif; ?>
         <label for="search">Search students, supervisor or internship</label>
         <input id="search" name="search" value="<?php echo htmlspecialchars($search); ?>" type="search">

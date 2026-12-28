@@ -310,7 +310,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <?php if ($user['role'] !== 'admin'): ?>
                 <div class="alert alert-info">
                     <div class="alert-content">
-                        <span class="alert-icon">ℹ</span>
+                        <span class="alert-icon"></span>
                         <div>
                             <strong>Granting admin access changes this supervisor’s account role</strong>
                             <p>They will sign in as an administrator and receive the access shown above.</p>
@@ -322,7 +322,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <!-- Form Actions -->
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary" <?php echo ($userId == $_SESSION['user_id']) ? 'disabled' : ''; ?>>
-                    <span class="btn-icon"><?php echo ($user['role'] === 'admin') ? '' : '⭐'; ?></span>
+                    <span class="btn-icon"></span>
                     <?php echo ($user['role'] === 'admin') ? 'Save Admin Access' : 'Grant Faculty Admin Access'; ?>
                 </button>
                 <a href="<?php echo BASE_URL; ?>/public/admin/supervisors/list_supervisors.php" class="btn btn-secondary">

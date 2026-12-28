@@ -117,11 +117,18 @@ $values = [
 ];
 $status = trim((string)($body['status'] ?? 'open'));
 $errors = [];
+$existing = null;
+if ($action === 'update') {
+	$existing = dbFetchOne('SELECT opportunity_id, start_date, end_date FROM internship_opportunities WHERE opportunity_id = ? AND employer_id = ?', [(int)$id, $employerId]);
+	if (!$existing) apiJson(['success' => false, 'message' => 'Opportunity not found.'], 404);
+}
 if ($values['title'] === '' || mb_strlen($values['title']) > 150) $errors[] = 'Title is required and must be 150 characters or fewer.';
 if ($values['description'] === '') $errors[] = 'Description is required.';
 if ($values['slots_available'] === false || $values['slots_available'] < 1 || $values['slots_available'] > 100) $errors[] = 'Slots available must be between 1 and 100.';
 if ($values['academic_year'] === '') $errors[] = 'Academic year is required.';
 if (!validateDate($values['start_date']) || !validateDate($values['end_date'])) $errors[] = 'Valid start and end dates are required.';
+if (($action === 'create' || $values['start_date'] !== $existing['start_date']) && !validateDateNotInPast($values['start_date'])) $errors[] = 'Start date must be today or later.';
+if (($action === 'create' || $values['end_date'] !== $existing['end_date']) && !validateDateNotInPast($values['end_date'])) $errors[] = 'End date must be today or later.';
 if (validateDate($values['start_date']) && validateDate($values['end_date']) && strtotime($values['end_date']) <= strtotime($values['start_date'])) $errors[] = 'End date must be after start date.';
 if ($values['location'] === '') $errors[] = 'Location is required.';
 if ($values['supervisor_name'] === '') $errors[] = 'Supervisor name is required.';
@@ -140,8 +147,6 @@ if ($action === 'create') {
 	apiJson(['success' => true, 'message' => 'Opportunity posted successfully.', 'opportunity_id' => $opportunityId], 201);
 }
 
-$existing = dbFetchOne('SELECT opportunity_id FROM internship_opportunities WHERE opportunity_id = ? AND employer_id = ?', [(int)$id, $employerId]);
-if (!$existing) apiJson(['success' => false, 'message' => 'Opportunity not found.'], 404);
 $values['status'] = $status;
 dbUpdate('internship_opportunities', $values, 'opportunity_id = ? AND employer_id = ?', [(int)$id, $employerId]);
 logAction((int)$user['sub'], 'updated_opportunity', 'opportunity', (int)$id, 'Updated opportunity: ' . $values['title']);

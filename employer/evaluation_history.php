@@ -30,6 +30,9 @@ $employerId = $employer['employer_id'];
 
 // Get filter parameters
 $status = isset($_GET['status']) ? trim($_GET['status']) : '';
+if (!in_array($status, ['', 'draft', 'pending', 'approved', 'rejected'], true)) {
+    $status = '';
+}
 $search = isset($_GET['search']) ? trim($_GET['search']) : '';
 $sort = isset($_GET['sort']) ? trim($_GET['sort']) : 'submitted_at';
 $order = isset($_GET['order']) && $_GET['order'] === 'asc' ? 'ASC' : 'DESC';
@@ -90,6 +93,7 @@ $evaluations = dbFetchAll($sql, $params);
 
 // Get status counts for badges
 $statusCounts = [
+    'draft' => dbCount('evaluations', 'employer_id = ? AND status = "draft"', [$employerId]),
     'pending' => dbCount('evaluations', 'employer_id = ? AND status = "pending"', [$employerId]),
     'approved' => dbCount('evaluations', 'employer_id = ? AND status = "approved"', [$employerId]),
     'rejected' => dbCount('evaluations', 'employer_id = ? AND status = "rejected"', [$employerId])
@@ -119,9 +123,14 @@ require_once dirname(__DIR__) . '/includes/header.php';
             All
             <span class="tab-count"><?php echo array_sum($statusCounts); ?></span>
         </a>
+        <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'draft', 'page' => 1])); ?>"
+           class="tab <?php echo $status === 'draft' ? 'active' : ''; ?>">
+            Draft
+            <span class="tab-count draft"><?php echo $statusCounts['draft']; ?></span>
+        </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'pending', 'page' => 1])); ?>" 
            class="tab <?php echo $status === 'pending' ? 'active' : ''; ?>">
-            ⏳ Pending
+            Pending
             <span class="tab-count pending"><?php echo $statusCounts['pending']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'approved', 'page' => 1])); ?>" 
@@ -201,7 +210,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                         <th>
                             <a href="?<?php echo http_build_query(array_merge($_GET, ['sort' => 'submitted_at', 'order' => ($sort === 'submitted_at' && $order === 'ASC') ? 'desc' : 'asc', 'page' => 1])); ?>" 
                                class="sort-link">
-                                Submitted
+                                Submitted / saved
                                 <?php if ($sort === 'submitted_at'): ?>
                                     <span class="sort-icon"><?php echo $order === 'ASC' ? '▲' : '▼'; ?></span>
                                 <?php endif; ?>
@@ -228,19 +237,13 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             </td>
                             <td>
                                 <div class="score-display">
-                                    <span class="score-number"><?php echo number_format($eval['overall_score'], 1); ?></span>
-                                    <div class="score-stars">
-                                        <?php
-                                        $score = round($eval['overall_score']);
-                                        for ($i = 1; $i <= 5; $i++) {
-                                            if ($i <= $score) {
-                                                echo '⭐';
-                                            } else {
-                                                echo '';
-                                            }
-                                        }
-                                        ?>
-                                    </div>
+                                    <?php if ($eval['status'] === 'draft'): ?>
+                                        <span class="score-number">Not submitted</span>
+                                    <?php elseif (isset($eval['assessment_total_score']) && $eval['assessment_total_score'] !== null): ?>
+                                        <span class="score-number"><?php echo number_format((float)$eval['assessment_total_score'], 2); ?> / 40</span>
+                                    <?php else: ?>
+                                        <span class="score-number"><?php echo number_format($eval['overall_score'], 1); ?></span>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                             <td>
@@ -249,6 +252,9 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                 </span>
                                 <?php if ($eval['status'] === 'approved' && $eval['approved_by_email']): ?>
                                     <div class="approved-by">by <?php echo htmlspecialchars($eval['approved_by_email']); ?></div>
+                                <?php endif; ?>
+                                <?php if ($eval['status'] === 'rejected' && !empty($eval['rejection_reason'])): ?>
+                                    <div class="evaluation-rejection-feedback"><?php echo htmlspecialchars($eval['rejection_reason']); ?></div>
                                 <?php endif; ?>
                             </td>
                             <td>
@@ -259,10 +265,19 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             </td>
                             <td>
                                 <div class="action-buttons">
-                                    <a href="<?php echo BASE_URL; ?>/employer/view_evaluation.php?id=<?php echo $eval['evaluation_id']; ?>" 
-                                       class="btn btn-sm btn-secondary" title="View">
-                                        
-                                    </a>
+                                    <?php if ($eval['status'] === 'draft'): ?>
+                                        <a href="<?php echo BASE_URL; ?>/employer/evaluate_student.php?evaluation_id=<?php echo (int)$eval['evaluation_id']; ?>"
+                                           class="btn btn-sm btn-primary">Continue editing</a>
+                                    <?php else: ?>
+                                        <a href="<?php echo BASE_URL; ?>/employer/view_evaluation.php?id=<?php echo $eval['evaluation_id']; ?>"
+                                           class="btn btn-sm btn-secondary" title="View">
+                                            View
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ($eval['status'] === 'rejected'): ?>
+                                        <a href="<?php echo BASE_URL; ?>/employer/evaluate_student.php?evaluation_id=<?php echo (int)$eval['evaluation_id']; ?>"
+                                           class="btn btn-sm btn-primary">Revise</a>
+                                    <?php endif; ?>
                                     <?php if ($eval['status'] === 'approved' && $eval['pdf_path']): ?>
                                         <a href="<?php echo BASE_URL; ?>/evaluation_document.php?id=<?php echo (int)$eval['evaluation_id']; ?>&amp;type=pdf"
                                            target="_blank" class="btn btn-sm btn-success" title="Download PDF">
@@ -416,6 +431,11 @@ require_once dirname(__DIR__) . '/includes/header.php';
     .tab-count.pending {
         background: #FDF7EB;
         color: #8A6D2A;
+    }
+
+    .tab-count.draft {
+        background: #EEF2F7;
+        color: #46566B;
     }
     
     .tab-count.approved {
@@ -643,6 +663,11 @@ require_once dirname(__DIR__) . '/includes/header.php';
     .status-badge.pending {
         background: #FDF7EB;
         color: #8A6D2A;
+    }
+
+    .status-badge.draft {
+        background: #EEF2F7;
+        color: #46566B;
     }
     
     .status-badge.approved {

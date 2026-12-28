@@ -39,6 +39,7 @@ export default function DashboardScreen() {
   const [stats, setStats] = useState({ applications: 0, reports: 0, evaluations: 0 });
   const [applications, setApplications] = useState<Application[]>([]);
   const [journey, setJourney] = useState({ status: 'Loading journey...', progress: 0 });
+  const [nextSteps, setNextSteps] = useState<Array<{ key: string; title: string; description: string; complete: boolean; progress: number; route: string }>>([]);
   const [loadError, setLoadError] = useState('');
 
   const loadDashboard = useCallback(() => {
@@ -49,6 +50,7 @@ export default function DashboardScreen() {
       setCourse(response.student.course || 'Internship student');
       setApplications(response.applications);
       setJourney(response.journey);
+      setNextSteps(response.next_steps || []);
       setStats({
         applications: response.stats.applications ?? 0,
         reports: response.stats.reports ?? 0,
@@ -66,6 +68,8 @@ export default function DashboardScreen() {
       Opportunities: '/student-opportunities',
       Applications: '/student-applications',
       Profile: '/student-profile',
+      Support: '/student-support',
+      Portfolio: '/student-portfolio',
     };
     if (destinations[tab]) router.push(destinations[tab] as never);
   };
@@ -113,6 +117,17 @@ export default function DashboardScreen() {
           <Stat value={String(stats.evaluations)} label="Evaluation" />
         </View>
 
+        <Text style={styles.sectionTitle}>Next steps</Text>
+        {nextSteps.map((step) => (
+          <Pressable key={step.key} onPress={() => router.push(`/${step.route}` as never)} style={styles.nextStep}>
+            <View style={styles.nextStepCopy}>
+              <Text style={styles.nextStepTitle}>{step.complete ? 'Done - ' : ''}{step.title}</Text>
+              <Text style={styles.nextStepDescription}>{step.description}</Text>
+            </View>
+            <Text style={styles.nextStepProgress}>{step.progress}%</Text>
+          </Pressable>
+        ))}
+
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>My applications</Text>
           <Pressable onPress={() => openTab('Applications')}><Text style={styles.viewAll}>View all</Text></Pressable>
@@ -143,6 +158,10 @@ export default function DashboardScreen() {
           <QuickAction label="My internships" icon="▥" onPress={() => router.push('/student-internships')} />
           <QuickAction label="Placement submissions" icon="▧" onPress={() => router.push('/student-placements')} />
           <QuickAction label="Internship guidelines" icon="ⓘ" onPress={() => router.push('/student-guidelines')} />
+          <QuickAction label="Attendance" icon="✓" onPress={() => router.push('/student-attendance')} />
+          <QuickAction label="Weekly logbooks" icon="▤" onPress={() => router.push('/student-logbooks')} />
+          <QuickAction label="Student support" icon="?" onPress={() => openTab('Support')} />
+          <QuickAction label="Internship portfolio" icon="★" onPress={() => openTab('Portfolio')} />
         </View>
 
         <Pressable onPress={async () => { await logout(); router.replace('/'); }} style={styles.signOutButton}>
@@ -200,6 +219,11 @@ const styles = StyleSheet.create({
   stat: { alignItems: 'center', flex: 1 },
   statValue: { color: colors.ink, fontSize: 21, fontWeight: '800' },
   statLabel: { color: colors.muted, fontSize: 11, marginTop: 3 },
+  nextStep: { alignItems: 'center', backgroundColor: colors.white, borderColor: colors.line, borderRadius: 8, borderWidth: 1, flexDirection: 'row', marginBottom: 7, padding: 12 },
+  nextStepCopy: { flex: 1, paddingRight: 10 },
+  nextStepTitle: { color: colors.ink, fontSize: 12, fontWeight: '800' },
+  nextStepDescription: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  nextStepProgress: { color: colors.accent, fontSize: 12, fontWeight: '800' },
   sectionHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginTop: 26 },
   sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: '800', marginBottom: 13, marginTop: 25 },
   viewAll: { color: colors.accent, fontSize: 12, fontWeight: '700', marginTop: 12 },

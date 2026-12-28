@@ -159,7 +159,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <?php endif; ?>
         <div class="card table-wrapper">
             <table>
-                <thead><tr><th>Row</th><th>Company</th><th>Industry</th><th>Contact</th><th>Company Email</th><th>Supervisor Email</th><th>Login Email</th><th>Status</th></tr></thead>
+                <thead><tr><th>Row</th><th>Company</th><th>Industry</th><th>Contact</th><th>Company Email</th><th>Supervisor Email</th><th>Login Email</th><th>Attendance latitude</th><th>Attendance longitude</th><th>Radius (m)</th><th>Status</th></tr></thead>
                 <tbody>
                 <?php foreach ($result['rows'] as $row): ?>
                     <tr>
@@ -170,6 +170,9 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         <td><?php echo htmlspecialchars($row['contact_email']); ?></td>
                         <td><?php echo htmlspecialchars($row['industrial_supervisor_email']); ?></td>
                         <td><?php echo htmlspecialchars($row['login_email']); ?></td>
+                        <td><?php echo $row['latitude'] === null ? '' : htmlspecialchars((string)$row['latitude']); ?></td>
+                        <td><?php echo $row['longitude'] === null ? '' : htmlspecialchars((string)$row['longitude']); ?></td>
+                        <td><?php echo htmlspecialchars((string)$row['allowed_radius_m']); ?></td>
                         <td><?php echo $row['status'] === 'ready' ? 'Ready' : htmlspecialchars($row['message']); ?></td>
                     </tr>
                 <?php endforeach; ?>
@@ -202,7 +205,8 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <div class="alert alert-info">
             Required CSV columns: <strong>Company Name, Industry, Contact Name, Company Email, Contact Phone</strong>.
             Industrial Supervisor Email is optional when sending passwords to company email and required when sending them to supervisors.
-            Optional columns: Website, Address, Consent Listed.
+            Optional columns: Website, Address, Consent Listed, Latitude, Longitude, Allowed Radius (m).
+            Latitude and longitude must be supplied together. The allowed radius defaults to 200 metres.
         </div>
         <div class="card">
             <form method="POST" enctype="multipart/form-data">
@@ -226,8 +230,8 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <script>
         function downloadEmployerTemplate() {
             var content = [
-                ['Company Name', 'Industry', 'Contact Name', 'Company Email', 'Industrial Supervisor Email', 'Contact Phone', 'Website', 'Address', 'Consent Listed'],
-                ['Example Company Ltd', 'Technology', 'Jane Doe', 'company@example.com', 'jane.doe@example.com', '0700000000', 'https://example.com', 'Kampala', 'no']
+                ['Company Name', 'Industry', 'Contact Name', 'Company Email', 'Industrial Supervisor Email', 'Contact Phone', 'Website', 'Address', 'Consent Listed', 'Latitude', 'Longitude', 'Allowed Radius (m)'],
+                ['Example Company Ltd', 'Technology', 'Jane Doe', 'company@example.com', 'jane.doe@example.com', '0700000000', 'https://example.com', 'Kampala', 'no', '', '', '']
             ].map(function (row) {
                 return row.map(function (value) { return '"' + value.replace(/"/g, '""') + '"'; }).join(',');
             }).join('\r\n');

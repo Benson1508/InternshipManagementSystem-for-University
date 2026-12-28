@@ -33,12 +33,11 @@ if (!$student) {
 $studentId = (int)$student['student_id'];
 
 // ============================================
-// Does the student already have an active/pending internship?
-// (Blocks new applications.)
+// A pending placement or started internship blocks new applications.
 // ============================================
 $hasActiveInternship = dbFetchOne(
     "SELECT internship_id FROM internships
-     WHERE student_id = ? AND status IN ('pending','in_progress') AND is_deleted = 0",
+     WHERE student_id = ? AND status IN ('pending','in_progress','active') AND is_deleted = 0",
     [$studentId]
 );
 
@@ -149,9 +148,9 @@ require_once dirname(__DIR__) . '/includes/header.php';
     <?php if ($hasActiveInternship): ?>
         <div class="alert alert-info">
             <div class="alert-content">
-                <span class="alert-icon">ℹ</span>
+                <span class="alert-icon"></span>
                 <div>
-                    <strong>You already have an active or pending internship.</strong>
+                    <strong>You already have a pending or started internship.</strong>
                     <p>You can still browse opportunities, but you can't apply for new ones until your current placement is completed.</p>
                 </div>
             </div>
@@ -230,7 +229,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             <?php
                             echo [
                                 'submitted'    => ' Applied',
-                                'under_review' => '⏳ In Review',
+                                'under_review' => 'In Review',
                                 'approved'     => ' Approved',
                                 'rejected'     => ' Not Successful',
                             ][$appliedStatus] ?? 'Applied';
@@ -315,7 +314,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                         </a>
                     <?php endif; ?>
 
-                    <?php if (!empty($opportunity['application_url'])): ?>
+                    <?php if (!$hasActiveInternship && !empty($opportunity['application_url'])): ?>
                         <a href="<?php echo htmlspecialchars($opportunity['application_url'], ENT_QUOTES, 'UTF-8'); ?>"
                            class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">
                             Apply on Company Site

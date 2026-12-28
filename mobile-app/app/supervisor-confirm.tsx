@@ -9,8 +9,9 @@ type Period = {
   period_label: string;
   start_date: string;
   expected_end_date: string;
-  status: 'pending' | 'done';
+  status: 'pending' | 'done' | 'inactive';
   is_expired: boolean;
+  has_started: boolean;
   completed_at: string | null;
   supervisor_comment: string | null;
   student_name: string;
@@ -85,19 +86,19 @@ export default function SupervisorConfirmScreen() {
           <Detail label="Supervision period" value={`${period.start_date} to ${period.expected_end_date}`} />
           <Detail label="Internship dates" value={`${period.internship_start} to ${period.internship_end}`} />
           <Detail label="Location" value={period.internship_location} />
-          <View style={styles.statusRow}><Text style={styles.label}>Status</Text><Text style={[styles.status, period.status === 'done' ? styles.done : period.is_expired ? styles.expired : styles.pending]}>{period.status === 'done' ? 'Confirmed' : period.is_expired ? 'Expired — unconfirmed' : 'Pending'}</Text></View>
+          <View style={styles.statusRow}><Text style={styles.label}>Status</Text><Text style={[styles.status, period.status === 'done' ? styles.done : period.is_expired ? styles.expired : styles.pending]}>{period.status === 'done' ? 'Confirmed' : period.status === 'inactive' ? 'Inactive — admin extension required' : period.is_expired ? 'Expired — admin extension required' : 'Pending'}</Text></View>
           {period.completed_at ? <Detail label="Confirmed on" value={period.completed_at} /> : null}
           {period.status === 'done' && period.supervisor_comment ? <Detail label="Your comment" value={period.supervisor_comment} /> : null}
         </View>
-        {period.status === 'pending' && !period.is_expired ? <>
+        {period.status === 'pending' && !period.is_expired && period.has_started ? <>
           <Text style={styles.label}>Supervisor comment (optional)</Text>
           <Text style={styles.hint}>Up to 2000 characters. The assigning administrator will be notified after confirmation.</Text>
           <TextInput accessibilityLabel="Supervisor comment" maxLength={2000} multiline onChangeText={setComment} placeholder="Notes about this supervision..." placeholderTextColor="#94A3B8" style={styles.textArea} textAlignVertical="top" value={comment} />
           <Text style={styles.counter}>{comment.length}/2000</Text>
           <Pressable accessibilityRole="button" disabled={saving} onPress={() => submit('confirm')} style={[styles.button, saving && styles.disabled]}><Text style={styles.buttonText}>{saving ? 'Saving...' : 'Confirm supervision'}</Text></Pressable>
-        </> : period.status === 'pending' ? <View style={styles.reopenCard}>
-          <Text style={styles.reopenTitle}>Confirmation period ended</Text>
-          <Text style={styles.hint}>This supervision was not confirmed before the scheduled end date. Contact an administrator if it still needs to be recorded.</Text>
+        </> : period.status === 'pending' || period.status === 'inactive' ? <View style={styles.reopenCard}>
+          <Text style={styles.reopenTitle}>{period.status === 'inactive' ? 'Supervision period inactive' : !period.has_started ? 'Supervision period has not started' : 'Confirmation period ended'}</Text>
+          <Text style={styles.hint}>{period.status === 'inactive' ? 'Only an administrator can extend this supervision period.' : !period.has_started ? `Confirmation will be available on or after ${period.start_date}.` : 'This supervision was not confirmed before the scheduled end date. Contact an administrator if it still needs to be recorded.'}</Text>
         </View> : <View style={styles.reopenCard}>
           <Text style={styles.reopenTitle}>Need to correct something?</Text>
           <Text style={styles.hint}>Reopening clears the confirmation date and comment, and makes this supervision pending again.</Text>

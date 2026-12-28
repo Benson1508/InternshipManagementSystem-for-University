@@ -307,7 +307,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
                 $statusIcon = [
                     'submitted'    => '',
-                    'under_review' => '⏳',
+                    'under_review' => '',
                     'approved'     => '',
                     'rejected'     => '',
                 ][$appStatus] ?? '';
@@ -339,6 +339,10 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                target="_blank"
                                class="btn btn-sm btn-primary">
                                  Letter
+                            </a>
+                            <a href="<?php echo BASE_URL; ?>/student/submit_placement.php?application_id=<?php echo (int)$app['application_id']; ?>"
+                               class="btn btn-sm btn-secondary">
+                                Submit to University
                             </a>
                         <?php elseif ($isApproved): ?>
                             <span class="app-row-hint">Letter pending</span>
@@ -393,7 +397,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <div class="placement-status-icon">
                     <?php
                     $icons = [
-                        'pending'  => '⏳',
+                        'pending'  => '',
                         'approved' => '',
                         'rejected' => '',
                     ];
@@ -441,45 +445,44 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
     <!-- Stats Cards -->
     <div class="stats-grid">
-        <div class="stat-card stat-card-primary">
+        <a href="<?php echo BASE_URL; ?>/student/internships.php" class="stat-card stat-card-primary stat-card-link">
             <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo number_format($stats['total_internships']); ?></div>
                 <div class="stat-label">Total internships</div>
             </div>
-        </div>
-
-        <div class="stat-card stat-card-info">
+        </a>
+        <a href="<?php echo BASE_URL; ?>/student/internships.php" class="stat-card stat-card-info stat-card-link">
             <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo number_format($stats['active_internships']); ?></div>
                 <div class="stat-label">Active internships</div>
             </div>
-        </div>
-
-        <div class="stat-card stat-card-success">
+        </a>
+        <a href="<?php echo BASE_URL; ?>/student/internships.php" class="stat-card stat-card-success stat-card-link">
             <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo number_format($stats['completed_internships']); ?></div>
                 <div class="stat-label">Completed</div>
             </div>
-        </div>
-
-        <!-- NEW: Applications stat card -->
-        <div class="stat-card stat-card-applications<?php echo ($applicationStats['approved'] > 0) ? ' has-approved' : ''; ?>">
+        </a>
+        <a href="<?php echo BASE_URL; ?>/student/my_applications.php" class="stat-card stat-card-applications stat-card-link<?php echo ($applicationStats['approved'] > 0) ? ' has-approved' : ''; ?>">
             <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo number_format($applicationStats['total']); ?></div>
                 <div class="stat-label">
                     Application<?php echo $applicationStats['total'] === 1 ? '' : 's'; ?>
                     <?php if ($applicationStats['approved'] > 0): ?>
-                        · <?php echo $applicationStats['approved']; ?> 
+                        · <?php echo $applicationStats['approved']; ?>
                     <?php endif; ?>
                 </div>
             </div>
-        </div>
-
-        <div class="stat-card stat-card-placement">
+        </a>
+        <a href="<?php echo BASE_URL; ?>/student/my_placements.php<?php
+            echo $placementCounts['approved'] > 0
+                ? '?status=approved'
+                : ($placementCounts['pending'] > 0 ? '?status=pending' : '');
+        ?>" class="stat-card stat-card-placement stat-card-link">
             <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number">
@@ -505,15 +508,14 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     ?>
                 </div>
             </div>
-        </div>
-
-        <div class="stat-card stat-card-warning">
-            <div class="stat-icon">⭐</div>
+        </a>
+        <a href="<?php echo BASE_URL; ?>/student/my_evaluation.php" class="stat-card stat-card-warning stat-card-link">
+            <div class="stat-icon"></div>
             <div class="stat-content">
                 <div class="stat-number"><?php echo number_format($stats['pending_evaluations']); ?></div>
                 <div class="stat-label">Pending evaluations</div>
             </div>
-        </div>
+        </a>
     </div>
 
     <!-- Quick Actions -->
@@ -556,6 +558,14 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <div>
                     <div class="action-title">Weekly logbook</div>
                     <div class="action-desc">Record this week's work for your supervisor</div>
+                </div>
+            </a>
+
+            <a href="<?php echo BASE_URL; ?>/student/my_logbooks.php" class="quick-action">
+                <span class="action-icon"></span>
+                <div>
+                    <div class="action-title">My submitted logbooks</div>
+                    <div class="action-desc">Review saved weeks and download them together as a PDF</div>
                 </div>
             </a>
 
@@ -650,11 +660,13 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
+                        <a href="<?php echo BASE_URL; ?>/student/attendance.php" class="btn btn-primary btn-sm attendance-dashboard-link">
+                            Check attendance
+                        </a>
                     </div>
                 <?php elseif ($pendingInternship): ?>
                     <div class="card-body">
                         <div class="pending-internship">
-                            <div class="pending-icon">⏳</div>
                             <div class="pending-text">
                                 <h4>Pending approval</h4>
                                 <p>Your internship at <strong><?php echo htmlspecialchars($pendingInternship['company_name']); ?></strong>
@@ -684,7 +696,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <div class="dashboard-col">
             <div class="card">
                 <div class="card-header">
-                    <h3 class="card-title"><span class="card-title-icon">⭐</span> Evaluation status</h3>
+                    <h3 class="card-title"><span class="card-title-icon"></span> Evaluation status</h3>
                 </div>
 
                 <?php if ($evaluation): ?>
@@ -693,7 +705,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             <div class="evaluation-status-badge <?php echo $evaluation['status']; ?>">
                                 <?php
                                 $statusIcons = [
-                                    'pending'  => '⏳',
+                                    'pending'  => '',
                                     'approved' => '',
                                     'rejected' => ''
                                 ];
@@ -836,6 +848,37 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </div>
     </div>
 
+    <div class="student-next-steps">
+        <div class="card">
+            <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+                <h3 class="card-title">Your next steps</h3>
+                <span class="status-pill">Internship journey</span>
+            </div>
+            <div class="card-body" style="display:grid;gap:10px;">
+                <div class="next-step-row">
+                    <strong>1. Complete profile</strong>
+                    <a href="<?php echo BASE_URL; ?>/student/profile.php" class="btn btn-secondary btn-sm">Open profile</a>
+                </div>
+                <div class="next-step-row">
+                    <strong>2. Submit placement</strong>
+                    <a href="<?php echo BASE_URL; ?>/student/submit_placement.php" class="btn btn-secondary btn-sm"><?php echo $hasApprovedPlacement ? 'View placement' : 'Submit placement'; ?></a>
+                </div>
+                <div class="next-step-row">
+                    <strong>3. Apply and track opportunities</strong>
+                    <a href="<?php echo BASE_URL; ?>/student/browse_opportunities.php" class="btn btn-secondary btn-sm">Browse opportunities</a>
+                </div>
+                <div class="next-step-row">
+                    <strong>4. Complete attendance and weekly logbooks</strong>
+                    <a href="<?php echo BASE_URL; ?>/student/weekly_logbook.php" class="btn btn-secondary btn-sm">Open logbook</a>
+                </div>
+                <div class="next-step-row">
+                    <strong>5. Submit reports and build portfolio</strong>
+                    <a href="<?php echo BASE_URL; ?>/student/portfolio.php" class="btn btn-secondary btn-sm">Open portfolio</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
 </div><!-- /.dash -->
 
 <style>
@@ -844,7 +887,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
         flex-direction: column;
         gap: 24px;
     }
-
     .section-label {
         font-size: 12px;
         font-weight: 700;
@@ -1120,6 +1162,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
         border: 1px solid var(--border-color);
         transition: box-shadow 0.2s ease, transform 0.2s ease;
     }
+    .stat-card-link { color: inherit; text-decoration: none; }
+    .stat-card-link:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 3px; }
     .stat-card:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,0.06); }
     .stat-icon {
         font-size: 22px; width: 44px; height: 44px;
@@ -1209,6 +1253,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         font-size: 14px; flex-shrink: 0;
     }
     .card-body { padding: 18px 20px; flex: 1; }
+    .attendance-dashboard-link { margin-top: 16px; }
 
     /* Internship detail */
     .internship-detail { display: flex; flex-direction: column; }

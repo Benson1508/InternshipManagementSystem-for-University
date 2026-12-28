@@ -1,5 +1,6 @@
 <?php
 // CSV employer import helpers.
+require_once __DIR__ . '/attendance.php';
 
 class EmployerImportException extends RuntimeException {}
 
@@ -35,6 +36,9 @@ function parseEmployerCsv($filePath, $passwordDelivery) {
         'website' => ['website', 'web site', 'url'],
         'address' => ['address', 'company address'],
         'consent_listed' => ['consent listed', 'listed', 'public listing consent'],
+        'latitude' => ['latitude', 'lat'],
+        'longitude' => ['longitude', 'lon', 'lng'],
+        'allowed_radius_m' => ['allowed radius (m)', 'allowed radius m', 'radius metres', 'radius meters', 'radius m'],
     ];
     $headerMap = [];
     foreach ($headers as $index => $header) {
@@ -89,6 +93,9 @@ function parseEmployerCsv($filePath, $passwordDelivery) {
             'contact_phone' => $get('contact_phone'),
             'website' => $get('website'),
             'address' => $get('address'),
+            'latitude' => $get('latitude') !== '' ? $get('latitude') : null,
+            'longitude' => $get('longitude') !== '' ? $get('longitude') : null,
+            'allowed_radius_m' => $get('allowed_radius_m') !== '' ? $get('allowed_radius_m') : 200,
             'consent_listed' => in_array($consentValue, ['1', 'yes', 'true', 'on'], true) ? 1 : 0,
             'login_email' => $loginEmail,
             'status' => 'ready',
@@ -96,6 +103,22 @@ function parseEmployerCsv($filePath, $passwordDelivery) {
         ];
 
         $issues = [];
+        try {
+            $location = normalizeEmployerAttendanceLocation(
+                $get('latitude'),
+                $get('longitude'),
+                $get('allowed_radius_m')
+            );
+            if (!attendanceEmployerLocationColumnsExist()
+                && ($location['latitude'] !== null
+                    || $location['longitude'] !== null
+                    || $get('allowed_radius_m') !== '')) {
+                throw new InvalidArgumentException('Apply the location attendance migration before importing geofence values.');
+            }
+            $row = array_merge($row, $location);
+        } catch (InvalidArgumentException $exception) {
+            $issues[] = $exception->getMessage();
+        }
         if ($row['company_name'] === '') $issues[] = 'Missing company name.';
         if ($row['industry'] === '') $issues[] = 'Missing industry.';
         if ($row['contact_name'] === '') $issues[] = 'Missing contact name.';
@@ -165,7 +188,7 @@ function importEmployerRows($rows, $passwordDelivery, $createdBy) {
                 throw new RuntimeException('Could not create an employer account for ' . $loginEmail . '.');
             }
 
-            $employerId = dbInsert('employers', [
+            $employerData = [
                 'user_id' => (int)$userResult['user_id'],
                 'company_name' => trim((string)$row['company_name']),
                 'industry' => trim((string)$row['industry']),
@@ -178,7 +201,18 @@ function importEmployerRows($rows, $passwordDelivery, $createdBy) {
                 'consent_listed' => !empty($row['consent_listed']) ? 1 : 0,
                 'added_by_admin_id' => (int)$createdBy,
                 'created_at' => date('Y-m-d H:i:s'),
-            ]);
+            ];
+            if (attendanceEmployerLocationColumnsExist()) {
+                $location = normalizeEmployerAttendanceLocation(
+                    $row['latitude'] ?? '',
+                    $row['longitude'] ?? '',
+                    $row['allowed_radius_m'] ?? ''
+                );
+                $employerData = array_merge($employerData, $location);
+            } elseif (!empty($row['latitude']) || !empty($row['longitude'])) {
+                throw new EmployerImportException('Apply the location attendance migration before importing geofence values.');
+            }
+            $employerId = dbInsert('employers', $employerData);
             if (!$employerId) {
                 throw new RuntimeException('Could not create an employer record for ' . $companyEmail . '.');
             }

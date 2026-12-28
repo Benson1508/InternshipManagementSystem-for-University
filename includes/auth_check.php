@@ -476,6 +476,7 @@ if (!function_exists('setupUserSession')) {
         );
 
         if ($u) {
+            session_regenerate_id(true);
             $_SESSION['user_id'] = $u['user_id'];
             $_SESSION['email'] = $u['email'];
             $_SESSION['role'] = $u['role'];
@@ -598,6 +599,29 @@ if (isLoggedIn() && in_array($_SESSION['role'], ['student', 'employer', 'supervi
 
 if (isLoggedIn() && !defined('SKIP_PASSWORD_CHECK')) {
     checkPasswordChangeRequired();
+}
+
+if (
+    isLoggedIn()
+    && ($_SESSION['role'] ?? null) === 'student'
+    && basename(dirname($_SERVER['PHP_SELF'])) === 'student'
+    && basename($_SERVER['PHP_SELF']) !== 'attendance.php'
+) {
+    require_once INCLUDES_PATH . '/attendance.php';
+    require_once INCLUDES_PATH . '/internship_periods.php';
+    $attendanceGateStudentId = (int)dbFetchValue(
+        'SELECT student_id FROM students WHERE user_id = ?',
+        [(int)$_SESSION['user_id']]
+    );
+    if ($attendanceGateStudentId > 0 && attendanceCheckInIsRequired($attendanceGateStudentId)) {
+        $_SESSION['attendance_gate_return_to'] = BASE_URL . '/student/dashboard.php';
+        setFlash(
+            'warning',
+            "Record today's attendance check-in to continue. If your device cannot provide a location, submit an excused-day request on the Attendance page."
+        );
+        redirect(BASE_URL . '/student/attendance.php');
+        exit;
+    }
 }
 
 // ============================================

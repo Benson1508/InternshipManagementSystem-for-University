@@ -1,6 +1,7 @@
 <?php
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/middleware/verify_token.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 $user = requireApiUser();
 if (($user['role'] ?? '') !== 'employer') {
@@ -64,12 +65,15 @@ foreach ($statusRows as $row) {
 }
 
 $offset = ($page - 1) * $perPage;
+$templateColumns = evaluationFormTemplatesSchemaReady()
+	? ', e.assessment_responses_json, e.assessment_total_score, e.form_template_id'
+	: '';
 $evaluations = dbFetchAll(
 	"SELECT e.evaluation_id, e.internship_id, e.student_id, e.evaluation_date,
 			e.supervisor_name, e.supervisor_title, e.supervisor_signature, e.assessment_scores, e.score_performance,
 			e.score_communication, e.score_initiative, e.score_teamwork,
 			e.score_professionalism, e.overall_score, e.comments, e.attachment_path,
-			e.status, e.approved_by, e.approved_at, e.pdf_path, e.submitted_at,
+			e.status, e.approved_by, e.approved_at, e.pdf_path, e.submitted_at{$templateColumns},
 			s.full_name AS student_name, s.student_number, s.course,
 			s.email AS student_email, i.title AS internship_title,
 			i.start_date, i.end_date, i.supervisor_name AS internship_supervisor,
@@ -83,6 +87,16 @@ $evaluations = dbFetchAll(
 	 LIMIT ? OFFSET ?",
 	array_merge($params, [$perPage, $offset])
 );
+if ($templateColumns !== '') {
+	foreach ($evaluations as &$evaluation) {
+		$revision = evaluationFormGetById(
+			'employer',
+			$evaluation['form_template_id'] ?? null
+		);
+		$evaluation['assessment_form'] = $revision['template'];
+	}
+	unset($evaluation);
+}
 
 apiJson([
 	'success' => true,

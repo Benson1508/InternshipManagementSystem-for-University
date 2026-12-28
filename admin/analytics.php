@@ -586,7 +586,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                         <span> <?php echo $employer['internship_count']; ?> internships</span>
                                         <span>‍ <?php echo $employer['student_count']; ?> students</span>
                                         <?php if ($employer['avg_score']): ?>
-                                            <span>⭐ <?php echo number_format($employer['avg_score'], 1); ?></span>
+                                            <span><?php echo number_format($employer['avg_score'], 1); ?></span>
                                         <?php endif; ?>
                                     </div>
                                 </div>
@@ -602,7 +602,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <div class="dashboard-col">
             <div class="card">
                 <div class="card-header">
-                    <h3 class="card-title">⭐ Top Students</h3>
+                    <h3 class="card-title">Top Students</h3>
                     <span class="card-subtitle">
                         By evaluation score<?php echo $isMainAdmin ? '' : ' in your faculty'; ?>
                     </span>
@@ -616,7 +616,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                     <div class="top-name"><?php echo htmlspecialchars($student['full_name']); ?></div>
                                     <div class="top-meta">
                                         <span> <?php echo htmlspecialchars($student['course']); ?></span>
-                                        <span>⭐ <?php echo number_format($student['avg_score'], 1); ?></span>
+                                        <span><?php echo number_format($student['avg_score'], 1); ?></span>
                                         <span> <?php echo $student['evaluation_count']; ?> evaluations</span>
                                     </div>
                                 </div>

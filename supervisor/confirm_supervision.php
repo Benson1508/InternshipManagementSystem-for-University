@@ -80,6 +80,7 @@ if (!$period) {
 $errors  = [];
 $success = false;
 $isDone  = ($period['status'] === 'done');
+$isInactive = ($period['status'] === 'inactive');
 
 // Safe accessors
 $studentName   = $period['student_name']   ?? 'Student';
@@ -90,7 +91,9 @@ $internshipTtl = $period['internship_title'] ?? '';
 $periodLabel   = $period['period_label']   ?? 'Supervision';
 $startDate     = $period['start_date']     ?? null;
 $endDate       = $period['expected_end_date'] ?? null;
-$isExpired     = isSupervisionPeriodExpired($endDate);
+$isExpired     = $isInactive || isSupervisionPeriodExpired($endDate);
+$hasStarted    = hasSupervisionPeriodStarted($startDate);
+$isNotStarted  = !$isDone && !$hasStarted;
 
 // ============================================
 // Handle POST
@@ -104,15 +107,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($action === 'confirm') {
 
-            if ($isExpired) {
-                $errors[] = 'The confirmation period has ended. Please contact an administrator if this supervision still needs to be recorded.';
+            if ($isInactive || $isExpired) {
+                $errors[] = $isInactive
+                    ? 'This supervision period is inactive. Only an administrator can extend it.'
+                    : 'The confirmation period has ended. Please contact an administrator if this supervision still needs to be recorded.';
             } elseif ($isDone) {
                 $errors[] = 'This supervision has already been confirmed.';
+            } elseif (!$hasStarted) {
+                $errors[] = 'This supervision period is scheduled to start on ' . formatDate($startDate, 'd M Y') . '. You can confirm it on or after that date.';
             } elseif (mb_strlen($comment) > 2000) {
                 $errors[] = 'Comment must be 2000 characters or fewer.';
             } else {
                 try {
                     dbBeginTransaction();
+                    $lockedPeriod = dbFetchOne(
+                        'SELECT status, start_date, expected_end_date
+                         FROM supervision_periods
+                         WHERE period_id = ?
+                         FOR UPDATE',
+                        [$periodId]
+                    );
+                    if (!$lockedPeriod) {
+                        throw new DomainException('This supervision has already changed. Refresh and try again.');
+                    }
+                    if ($lockedPeriod['status'] === 'inactive') {
+                        throw new DomainException('This supervision period is inactive. Only an administrator can extend it.');
+                    }
+                    if ($lockedPeriod['status'] !== 'pending') {
+                        throw new DomainException('This supervision has already changed. Refresh and try again.');
+                    }
+                    if (isSupervisionPeriodExpired($lockedPeriod['expected_end_date'])) {
+                        throw new DomainException('The confirmation period has ended. Please contact an administrator.');
+                    }
+                    if (!hasSupervisionPeriodStarted($lockedPeriod['start_date'])) {
+                        throw new DomainException('This supervision period is scheduled to start on ' . formatDate($lockedPeriod['start_date'], 'd M Y') . '. You can confirm it on or after that date.');
+                    }
 
                     // 1. Mark the period done
                     dbUpdate(
@@ -123,8 +152,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'completed_by'       => $_SESSION['user_id'],
                             'supervisor_comment' => $comment !== '' ? $comment : null,
                         ],
-                        'period_id = ?',
-                        [$periodId]
+                        'period_id = ? AND status = ?',
+                        [$periodId, 'pending']
                     );
 
                     // 2. Log the change
@@ -155,7 +184,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // 4. Check: does this complete the whole assignment?
                     $stillPending = dbFetchValue(
                         "SELECT COUNT(*) FROM supervision_periods
-                         WHERE assignment_id = ? AND status = 'pending'",
+                         WHERE assignment_id = ? AND status IN ('pending', 'inactive')",
                         [(int)$period['assignment_id']]
                     ) ?: 0;
 
@@ -192,8 +221,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 } catch (Throwable $e) {
                     dbRollback();
-                    error_log('Error confirming supervision: ' . $e->getMessage());
-                    $errors[] = 'An error occurred while confirming the supervision.';
+                    if ($e instanceof DomainException) {
+                        $errors[] = $e->getMessage();
+                    } else {
+                        error_log('Error confirming supervision: ' . $e->getMessage());
+                        $errors[] = 'An error occurred while confirming the supervision.';
+                    }
                 }
             }
 
@@ -292,7 +325,8 @@ $period = dbFetchOne(
 );
 
 $isDone = ($period['status'] === 'done');
-$isExpired = isSupervisionPeriodExpired($period['expected_end_date'] ?? null);
+$isInactive = ($period['status'] === 'inactive');
+$isExpired = $isInactive || isSupervisionPeriodExpired($period['expected_end_date'] ?? null);
 
 require_once dirname(__DIR__) . '/includes/header.php';
 ?>
@@ -316,15 +350,17 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
     <!-- Status banner -->
     <div class="status-banner <?php echo $isDone ? 'banner-done' : ($isExpired ? 'banner-expired' : 'banner-pending'); ?>">
-        <div class="banner-icon"><?php echo $isDone ? '' : ($isExpired ? '!' : '⏳'); ?></div>
+        <div class="banner-icon"><?php echo $isDone ? '' : ($isExpired ? '!' : ''); ?></div>
         <div class="banner-body">
             <strong>
-                <?php echo $isDone ? 'This supervision is already completed' : ($isExpired ? 'Confirmation period has ended' : 'This supervision is pending'); ?>
+                <?php echo $isDone ? 'This supervision is already completed' : ($isInactive ? 'This supervision period is inactive' : ($isExpired ? 'Confirmation period has ended' : 'This supervision is pending')); ?>
             </strong>
             <p>
                 <?php if ($isDone): ?>
                     Confirmed on <?php echo formatDate($period['completed_at'], 'd M Y H:i'); ?>.
                     You can reopen it if you need to correct something.
+                <?php elseif ($isInactive): ?>
+                    This supervision period is inactive. Only an administrator can extend it.
                 <?php elseif ($isExpired): ?>
                     This supervision was not confirmed before <?php echo formatDate($endDate, 'd M Y'); ?>.
                     Contact an administrator if it still needs to be recorded.
@@ -379,11 +415,10 @@ require_once dirname(__DIR__) . '/includes/header.php';
     <div class="card period-card <?php echo $isDone ? 'period-card-done' : ($isExpired ? 'period-card-expired' : 'period-card-pending'); ?>">
         <div class="card-header">
             <h3 class="card-title">
-                <?php echo $isDone ? '' : ($isExpired ? '' : '⏳'); ?>
                 <?php echo htmlspecialchars($periodLabel); ?>
             </h3>
             <span class="period-badge <?php echo $isDone ? 'badge-done' : ($isExpired ? 'badge-expired' : 'badge-pending'); ?>">
-                <?php echo $isDone ? 'Done' : ($isExpired ? 'Expired — unconfirmed' : 'Pending'); ?>
+                <?php echo $isDone ? 'Done' : ($isInactive ? 'Inactive — admin extension required' : ($isExpired ? 'Expired — admin extension required' : 'Pending')); ?>
             </span>
         </div>
         <div class="card-body">
@@ -412,7 +447,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
     </div>
 
     <!-- Confirm / Reopen form -->
-    <?php if (!$isDone && !$isExpired): ?>
+    <?php if (!$isDone && !$isExpired && !$isNotStarted): ?>
         <form method="POST" action="" class="confirm-form">
             <?php echo csrfField(); ?>
             <input type="hidden" name="action" value="confirm">
@@ -464,7 +499,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <div class="confirm-actions">
                         <button type="submit" class="btn btn-warning"
                                 onclick="return confirm('Reopen this supervision? The confirmation will be cleared.');">
-                            ↩ Reopen Supervision
+                            Reopen Supervision
                         </button>
                         <a href="<?php echo BASE_URL; ?>/supervisor/dashboard.php"
                            class="btn btn-secondary">Back to Dashboard</a>
@@ -472,6 +507,14 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 </div>
             </div>
         </form>
+    <?php elseif ($isNotStarted && !$isExpired): ?>
+        <div class="card">
+            <div class="card-body">
+                <strong>This supervision period has not started yet.</strong>
+                <p>Confirmation will be available on or after <?php echo formatDate($startDate, 'd M Y'); ?>.</p>
+                <a href="<?php echo BASE_URL; ?>/supervisor/dashboard.php" class="btn btn-secondary">Back to Dashboard</a>
+            </div>
+        </div>
     <?php else: ?>
         <div class="card">
             <div class="card-body">

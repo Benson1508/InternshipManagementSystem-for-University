@@ -45,7 +45,7 @@ export default function SupervisorStudentsScreen() {
       <Text style={styles.meta}>{assignment.company_name} · {assignment.internship_start} to {assignment.internship_end}</Text>
       {assignment.faculty_name ? <Text style={styles.meta}>{assignment.faculty_name}</Text> : null}
       <View style={styles.countRow}><Text style={styles.pendingCount}>{assignment.pending_periods || 0} pending</Text><Text style={styles.doneCount}>{assignment.done_periods || 0} confirmed</Text></View>
-      {assignment.periods.map((period) => <View key={period.period_id} style={styles.period}><Text style={styles.periodName}>{period.period_label}</Text><Text style={[styles.periodStatus, period.status === 'done' ? styles.done : period.is_expired ? styles.expired : styles.pending]}>{period.status === 'done' ? 'Done' : period.is_expired ? 'Expired — unconfirmed' : 'Pending'}</Text></View>)}
+      {assignment.periods.map((period) => <View key={period.period_id} style={styles.period}><Text style={styles.periodName}>{period.period_label}</Text><Text style={[styles.periodStatus, period.status === 'done' ? styles.done : period.is_expired ? styles.expired : styles.pending]}>{period.status === 'done' ? 'Done' : period.status === 'inactive' ? 'Inactive — admin extension required' : period.is_expired ? 'Expired — admin extension required' : !period.has_started ? `Scheduled · starts ${period.start_date}` : 'Pending'}</Text></View>)}
       <Text style={styles.details}>View student and internship details ›</Text>
     </Pressable>)}
   </ScrollView></SafeAreaView>;

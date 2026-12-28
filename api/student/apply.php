@@ -15,7 +15,8 @@ $opportunity = dbFetchOne(
 );
 if (!$opportunity) apiJson(['success' => false, 'message' => 'Opportunity is unavailable.'], 404);
 if (mb_strlen($coverNote) > 3000) apiJson(['success' => false, 'message' => 'Cover note must be 3000 characters or fewer.'], 422);
-if (dbFetchOne("SELECT internship_id FROM internships WHERE student_id = ? AND status IN ('pending','in_progress') AND is_deleted = 0 LIMIT 1", [(int)$student['student_id']])) apiJson(['success' => false, 'message' => 'You already have an active or pending internship.'], 422);
+if (dbFetchOne("SELECT internship_id FROM internships WHERE student_id = ? AND status IN ('pending','in_progress','active') AND is_deleted = 0 LIMIT 1", [(int)$student['student_id']])) apiJson(['success' => false, 'message' => 'You already have a pending or started internship and cannot apply for another opportunity.'], 422);
+if (dbFetchOne("SELECT placement_id FROM internship_placements WHERE student_id = ? AND status = 'approved' LIMIT 1", [(int)$student['student_id']])) apiJson(['success' => false, 'message' => 'Your acceptance letter has already been approved. Contact your administrator if you need to change your placement; you cannot apply for another opportunity.'], 422);
 if (dbFetchOne('SELECT application_id FROM applications WHERE opportunity_id = ? AND student_id = ?', [$opportunityId, (int)$student['student_id']])) apiJson(['success' => false, 'message' => 'You have already applied for this opportunity.'], 422);
 $assigned = (int)dbFetchValue('SELECT COUNT(*) FROM internships WHERE opportunity_id = ? AND is_deleted = 0', [$opportunityId]);
 if ((int)$opportunity['slots_available'] <= $assigned) apiJson(['success' => false, 'message' => 'No slots remain for this opportunity.'], 422);
@@ -38,6 +39,15 @@ if (!is_dir($uploadRoot) && !mkdir($uploadRoot, 0755, true) && !is_dir($uploadRo
 $movedFiles = [];
 try {
     db()->beginTransaction();
+    dbFetchOne('SELECT student_id FROM students WHERE student_id = ? FOR UPDATE', [(int)$student['student_id']]);
+    if (dbFetchOne("SELECT internship_id FROM internships WHERE student_id = ? AND status IN ('pending','in_progress','active') AND is_deleted = 0 LIMIT 1 FOR UPDATE", [(int)$student['student_id']])) {
+        db()->rollBack();
+        apiJson(['success' => false, 'message' => 'You already have a pending or started internship and cannot apply for another opportunity.'], 422);
+    }
+    if (dbFetchOne("SELECT placement_id FROM internship_placements WHERE student_id = ? AND status = 'approved' LIMIT 1", [(int)$student['student_id']])) {
+        db()->rollBack();
+        apiJson(['success' => false, 'message' => 'Your acceptance letter has already been approved. Contact your administrator if you need to change your placement; you cannot apply for another opportunity.'], 422);
+    }
     $applicationId = dbInsert('applications', ['opportunity_id' => $opportunityId, 'student_id' => (int)$student['student_id'], 'cover_note' => $coverNote ?: null, 'status' => 'submitted', 'submitted_at' => date('Y-m-d H:i:s')]);
     $appFolder = $uploadRoot . '/' . $applicationId;
     if (!mkdir($appFolder, 0755, true) && !is_dir($appFolder)) throw new Exception('Could not create application folder.');

@@ -47,8 +47,9 @@ $totalPartners = dbFetchValue($countSql, $params) ?: 0;
 $totalPages = ceil($totalPartners / $perPage);
 
 // Get partner companies
-$sql = "SELECT employer_id, company_name, industry, contact_name, contact_email, 
-               contact_phone, website, address, created_at 
+$sql = "SELECT employer_id, company_name, industry, contact_name, contact_email,
+               contact_phone, website, address, company_description,
+               profile_verification_status, created_at
         FROM employers 
         $whereClause
         ORDER BY company_name ASC 
@@ -138,10 +139,16 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <div class="partner-info">
                         <h3 class="partner-name"><?php echo htmlspecialchars($partner['company_name']); ?></h3>
                         <span class="partner-industry"><?php echo htmlspecialchars($partner['industry']); ?></span>
+                        <?php if (($partner['profile_verification_status'] ?? '') === 'verified'): ?>
+                            <span class="partner-verified-badge" title="Company profile verified">Verified company</span>
+                        <?php endif; ?>
                     </div>
                 </div>
                 
                 <div class="partner-card-body">
+                    <?php if (!empty($partner['company_description'])): ?>
+                        <p class="partner-description"><?php echo nl2br(htmlspecialchars($partner['company_description'])); ?></p>
+                    <?php endif; ?>
                     <?php if (!empty($partner['contact_name'])): ?>
                         <div class="partner-detail">
                             <span class="detail-label">Contact:</span>
@@ -168,7 +175,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <?php if (!empty($partner['website'])): ?>
                         <div class="partner-detail">
                             <span class="detail-label">Website:</span>
-                            <a href="<?php echo htmlspecialchars($partner['website']); ?>" target="_blank" class="detail-link">
+                            <a href="<?php echo htmlspecialchars($partner['website']); ?>" target="_blank" rel="noopener noreferrer" class="detail-link">
                                 <?php echo htmlspecialchars(str_replace(['http://', 'https://'], '', $partner['website'])); ?>
                             </a>
                         </div>
@@ -363,6 +370,23 @@ require_once dirname(__DIR__) . '/includes/header.php';
         transition: all 0.3s ease;
         display: flex;
         flex-direction: column;
+    }
+
+    .partner-verified-badge {
+        display: inline-flex;
+        margin-top: 6px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: #e4f4eb;
+        color: #24633c;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .partner-description {
+        color: var(--secondary-text);
+        line-height: 1.55;
+        margin: 0 0 14px;
     }
 
     .partner-card:hover {

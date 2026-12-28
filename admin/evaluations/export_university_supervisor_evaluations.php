@@ -7,6 +7,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/university_evaluations.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 if (!universityEvaluationTableExists()) {
     setFlash('warning', 'University supervisor evaluations are not enabled yet. Import database/20261029_university_supervisor_evaluations.sql, then reload this page.');
@@ -16,7 +17,9 @@ if (!universityEvaluationTableExists()) {
 
 $facultyScope = getFacultyScope();
 $isMainAdmin = isMainAdmin();
-$where = $isMainAdmin ? "WHERE ue.status = 'approved'" : 'WHERE ue.faculty_id = ?';
+$where = $isMainAdmin
+    ? "WHERE ue.status = 'approved'"
+    : "WHERE ue.faculty_id = ? AND ue.status <> 'draft'";
 $params = $isMainAdmin ? [] : [(int)$facultyScope];
 
 $evaluations = dbFetchAll(
@@ -82,11 +85,45 @@ array_push(
     'Submitted At',
     'Reviewed By',
     'Reviewed At',
-    'Faculty Feedback'
+    'Faculty Feedback',
+    'Form Template ID',
+    'Section Scores (JSON)'
 );
 fputcsv($output, array_map('universityEvaluationCsvCell', $headers));
 
 foreach ($evaluations as $evaluation) {
+    $formRevision = evaluationFormGetById(
+        'university_supervisor',
+        $evaluation['form_template_id'] ?? null
+    );
+    $responses = !empty($evaluation['form_responses_json'])
+        ? json_decode((string)$evaluation['form_responses_json'], true, 512, JSON_THROW_ON_ERROR)
+        : [];
+    if (!is_array($responses)) {
+        throw new RuntimeException('A saved evaluation response is invalid.');
+    }
+    $sectionScores = [];
+    foreach (universityEvaluationCriteria($formRevision['template']) as $criterion) {
+        $id = $criterion['id'];
+        $response = $responses[$id] ?? [];
+        $legacy = null;
+        foreach (universityEvaluationCriteria() as $legacyCriterion) {
+            if ($legacyCriterion['key'] === $id) {
+                $legacy = $legacyCriterion;
+                break;
+            }
+        }
+        $sectionScores[] = [
+            'section' => $criterion['label'],
+            'maximum' => $criterion['max_marks'] ?? $criterion['maximum'] ?? null,
+            'score' => is_array($response) && array_key_exists('score', $response)
+                ? $response['score']
+                : ($legacy ? ($evaluation[$legacy['score_column']] ?? null) : null),
+            'remarks' => is_array($response) && array_key_exists('remark', $response)
+                ? $response['remark']
+                : ($legacy ? ($evaluation[$legacy['remark_column']] ?? null) : null),
+        ];
+    }
     $row = [
         (int)$evaluation['evaluation_id'],
         universityEvaluationCsvCell($evaluation['status']),
@@ -116,7 +153,9 @@ foreach ($evaluations as $evaluation) {
         universityEvaluationCsvCell($evaluation['submitted_at']),
         universityEvaluationCsvCell($evaluation['reviewer_email']),
         universityEvaluationCsvCell($evaluation['reviewed_at']),
-        universityEvaluationCsvCell($evaluation['review_reason'])
+        universityEvaluationCsvCell($evaluation['review_reason']),
+        (int)($evaluation['form_template_id'] ?? 0),
+        universityEvaluationCsvCell(json_encode($sectionScores, JSON_THROW_ON_ERROR))
     );
     fputcsv($output, $row);
 }

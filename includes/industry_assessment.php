@@ -1,7 +1,15 @@
 <?php
 
-function industryAssessmentObjectives() {
-    return [
+function industryAssessmentObjectives($template = null) {
+    if (isset($template['criteria']) && array_is_list($template['criteria'])) {
+        $objectives = [];
+        foreach ($template['criteria'] as $criterion) {
+            $objectives[$criterion['id']] = $criterion['label'];
+        }
+        return $objectives;
+    }
+
+    $objectives = [
         'business_knowledge' => 'Business Knowledge',
         'professional_conduct' => 'Professional Conduct',
         'motivation' => 'Motivation',
@@ -13,6 +21,12 @@ function industryAssessmentObjectives() {
         'technical_knowledge' => 'Technical Knowledge',
         'time_management' => 'Time Management',
     ];
+    foreach ($objectives as $key => $label) {
+        if (isset($template['criteria'][$key]['label'])) {
+            $objectives[$key] = $template['criteria'][$key]['label'];
+        }
+    }
+    return $objectives;
 }
 
 function decodeIndustryAssessment($assessmentScores) {
@@ -47,6 +61,26 @@ function industryAssessmentTotal($scores) {
     return array_sum(array_filter($scores, static function ($score) {
         return $score !== null;
     }));
+}
+
+function industryAssessmentLegacyRatings($scores, $template) {
+    $ratings = [];
+    foreach (industryAssessmentObjectives() as $key => $label) {
+        $criterion = null;
+        foreach ($template['criteria'] as $candidate) {
+            if ($candidate['id'] === $key) {
+                $criterion = $candidate;
+                break;
+            }
+        }
+        if ($criterion === null) {
+            $ratings[$key] = 1;
+            continue;
+        }
+        $ratio = (float)($scores[$key] ?? 0) / (float)$criterion['max_marks'];
+        $ratings[$key] = max(1, min(4, (int)round($ratio * 4)));
+    }
+    return $ratings;
 }
 
 function industryAssessmentLegacyScores($assessmentScores) {

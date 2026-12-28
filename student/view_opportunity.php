@@ -37,10 +37,10 @@ if (!$student) {
 
 $studentId = $student['student_id'];
 
-// Check active internship status
+// A pending placement or started internship blocks new applications.
 $hasActiveInternship = dbFetchOne(
     "SELECT internship_id FROM internships 
-     WHERE student_id = ? AND status IN ('pending', 'in_progress') AND is_deleted = 0",
+     WHERE student_id = ? AND status IN ('pending', 'in_progress', 'active') AND is_deleted = 0",
     [$studentId]
 );
 
@@ -94,11 +94,11 @@ require_once dirname(__DIR__) . '/includes/header.php';
                         Apply through IMS
                     </a>
                 <?php elseif ($hasActiveInternship): ?>
-                    <button class="btn btn-secondary btn-lg" disabled>Active Internship Exists</button>
+                    <button class="btn btn-secondary btn-lg" disabled>Internship already started or pending</button>
                 <?php else: ?>
                     <button class="btn btn-secondary btn-lg" disabled>Unavailable</button>
                 <?php endif; ?>
-                <?php if (!empty($opportunity['application_url'])): ?>
+                <?php if (!$hasActiveInternship && !empty($opportunity['application_url'])): ?>
                     <a href="<?php echo htmlspecialchars($opportunity['application_url'], ENT_QUOTES, 'UTF-8'); ?>"
                        class="btn btn-secondary btn-lg" target="_blank" rel="noopener noreferrer">
                         Apply on Company Site

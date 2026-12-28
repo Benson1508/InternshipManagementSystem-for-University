@@ -57,7 +57,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <span>Reports</span>
         </a>
         <a href="#section-evaluation" class="quick-nav-item">
-            <span class="nav-icon">⭐</span>
+            <span class="nav-icon"></span>
             <span>Evaluation</span>
         </a>
         <a href="#section-faq" class="quick-nav-item">
@@ -106,7 +106,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 </div>
                 
                 <div class="requirement-item">
-                    <div class="requirement-icon">⏰</div>
+                    <div class="requirement-icon"></div>
                     <div class="requirement-content">
                         <h4>Duration</h4>
                         <ul>
@@ -283,7 +283,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
     <!-- Section 4: Evaluation -->
     <div class="section" id="section-evaluation">
         <div class="section-header">
-            <h3>⭐ Evaluation Criteria</h3>
+            <h3>Evaluation Criteria</h3>
             <span class="section-number">04</span>
         </div>
         
@@ -403,7 +403,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <div class="faq-list">
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>How do I find an internship?</h4>
                     </div>
                     <div class="faq-answer">
@@ -413,7 +413,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>When should I start looking for an internship?</h4>
                     </div>
                     <div class="faq-answer">
@@ -423,7 +423,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>What is the minimum duration for an internship?</h4>
                     </div>
                     <div class="faq-answer">
@@ -433,7 +433,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>Can I get paid for my internship?</h4>
                     </div>
                     <div class="faq-answer">
@@ -443,7 +443,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>What if I need to change my internship?</h4>
                     </div>
                     <div class="faq-answer">
@@ -453,7 +453,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>How many reports do I need to submit?</h4>
                     </div>
                     <div class="faq-answer">
@@ -463,7 +463,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>What happens if I fail the internship?</h4>
                     </div>
                     <div class="faq-answer">
@@ -473,7 +473,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 
                 <div class="faq-item">
                     <div class="faq-question" onclick="toggleFaq(this)">
-                        <span class="faq-icon">▶</span>
+                        <span class="faq-icon" aria-hidden="true"></span>
                         <h4>Can I do an internship abroad?</h4>
                     </div>
                     <div class="faq-answer">
@@ -1019,13 +1019,18 @@ require_once dirname(__DIR__) . '/includes/header.php';
     }
     
     .faq-icon {
-        font-size: 12px;
+        width: 7px;
+        height: 7px;
+        flex: 0 0 7px;
         color: var(--secondary-text);
         transition: transform 0.2s ease;
+        border-right: 1.5px solid currentColor;
+        border-bottom: 1.5px solid currentColor;
+        transform: rotate(-45deg);
     }
     
     .faq-item.active .faq-icon {
-        transform: rotate(90deg);
+        transform: rotate(45deg);
     }
     
     .faq-question h4 {

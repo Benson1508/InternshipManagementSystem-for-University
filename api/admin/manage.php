@@ -117,6 +117,8 @@ try {
             || empty($opportunity['end_date'])
             || !validateDate($opportunity['start_date'])
             || !validateDate($opportunity['end_date'])
+            || !validateDateNotInPast($opportunity['start_date'])
+            || !validateDateNotInPast($opportunity['end_date'])
             || strtotime($opportunity['end_date']) <= strtotime($opportunity['start_date'])
             || trim((string)$opportunity['location']) === ''
             || trim((string)$opportunity['supervisor_name']) === ''
@@ -307,8 +309,8 @@ try {
         if (!preg_match('/^(\d{4})\/(\d{4})$/', $academicYear, $yearParts) || (int)$yearParts[1] < 2026 || (int)$yearParts[2] !== (int)$yearParts[1] + 1) {
             apiJson(['success' => false, 'message' => 'Select an academic year from 2026/2027 onward.'], 422);
         }
-        if (trim($body['title'] ?? '') === '' || mb_strlen(trim($body['description'] ?? '')) < 20 || !validateDate($start) || !validateDate($end) || strtotime($end) <= strtotime($start) || trim($body['location'] ?? '') === '' || trim($body['supervisor_name'] ?? '') === '' || !validateEmail($body['supervisor_email'] ?? '')) apiJson(['success' => false, 'message' => 'Complete the position, description, academic year, valid dates, location, and supervisor fields.'], 422);
-        if (!validateDate($applicationDeadline) || $applicationDeadline < date('Y-m-d')) apiJson(['success' => false, 'message' => 'Choose an application deadline that is today or later.'], 422);
+        if (trim($body['title'] ?? '') === '' || mb_strlen(trim($body['description'] ?? '')) < 20 || !validateDateNotInPast($start) || !validateDateNotInPast($end) || strtotime($end) <= strtotime($start) || trim($body['location'] ?? '') === '' || trim($body['supervisor_name'] ?? '') === '' || !validateEmail($body['supervisor_email'] ?? '')) apiJson(['success' => false, 'message' => 'Complete the position, description, academic year, valid start/end dates that are today or later, location, and supervisor fields.'], 422);
+        if (!validateDateNotInPast($applicationDeadline)) apiJson(['success' => false, 'message' => 'Choose an application deadline that is today or later.'], 422);
         if ($applicationUrl !== '') {
             $applicationUrlParts = parse_url($applicationUrl);
             if (filter_var($applicationUrl, FILTER_VALIDATE_URL) === false
@@ -355,7 +357,7 @@ try {
         $endDate = trim($body['end_date'] ?? '');
         $title = trim($body['title'] ?? '');
         $supervisorEmail = trim($body['supervisor_email'] ?? '');
-        if (!$studentId || !$employerId || $title === '' || empty($body['academic_year']) || !validateDate($startDate) || !validateDate($endDate) || strtotime($endDate) < strtotime($startDate) || empty($body['location']) || empty($body['supervisor_name']) || !validateEmail($supervisorEmail)) apiJson(['success' => false, 'message' => 'Complete all required internship fields and provide valid dates and supervisor email.'], 422);
+        if (!$studentId || !$employerId || $title === '' || empty($body['academic_year']) || !validateDateNotInPast($startDate) || !validateDateNotInPast($endDate) || strtotime($endDate) <= strtotime($startDate) || empty($body['location']) || empty($body['supervisor_name']) || !validateEmail($supervisorEmail)) apiJson(['success' => false, 'message' => 'Complete all required internship fields with dates that are today or later, and provide a valid supervisor email.'], 422);
         if ($facultyScope !== null && !dbFetchOne('SELECT student_id FROM students WHERE student_id = ? AND faculty_id = ?', [$studentId, $facultyScope])) apiJson(['success' => false, 'message' => 'Student is outside your faculty.'], 403);
         if (!dbFetchOne('SELECT employer_id FROM employers WHERE employer_id = ?', [$employerId])) apiJson(['success' => false, 'message' => 'Employer not found.'], 422);
         if (dbFetchOne("SELECT internship_id FROM internships WHERE student_id = ? AND status IN ('pending','in_progress') AND is_deleted = 0", [$studentId])) apiJson(['success' => false, 'message' => 'Student already has a pending or active internship.'], 422);
@@ -387,6 +389,7 @@ try {
         if ($decision === 'rejected' && $remarks === '') apiJson(['success' => false, 'message' => 'Rejection remarks are required.'], 422);
         if (!dbFetchOne("SELECT placement_id FROM internship_placements WHERE placement_id = ? AND status = 'pending'", [$placementId])) apiJson(['success' => false, 'message' => 'Only pending placements can be reviewed.'], 422);
         db()->beginTransaction();
+        dbFetchOne('SELECT student_id FROM students WHERE student_id = ? FOR UPDATE', [(int)$placement['student_id']]);
         dbUpdate('internship_placements', ['status' => $decision, 'admin_remarks' => $remarks ?: null, 'reviewed_by' => (int)$token['sub'], 'reviewed_at' => date('Y-m-d H:i:s')], 'placement_id = ? AND status = ?', [$placementId, 'pending']);
         logAction((int)$token['sub'], $decision . '_placement', 'placement', $placementId, 'Mobile placement review');
         db()->commit();

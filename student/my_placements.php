@@ -74,7 +74,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
             </a>
         <?php else: ?>
             <span class="btn btn-secondary" style="cursor:not-allowed; opacity:0.6;">
-                ⏳ Pending Submission in Review
+                Pending Submission in Review
             </span>
         <?php endif; ?>
     </div>
@@ -88,7 +88,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'pending'])); ?>"
            class="tab <?php echo (isset($_GET['status']) && $_GET['status'] === 'pending') ? 'active' : ''; ?>">
-            ⏳ Pending
+            Pending
             <span class="tab-count pending"><?php echo $statusCounts['pending']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'approved'])); ?>"
@@ -126,7 +126,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             <div class="placement-icon">
                                 <?php
                                 $icons = [
-                                    'pending'  => '⏳',
+                                    'pending'  => '',
                                     'approved' => '',
                                     'rejected' => ''
                                 ];
@@ -138,12 +138,18 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                     <?php echo htmlspecialchars($placement['company_name']); ?>
                                 </h3>
                                 <div class="placement-meta">
-                                    <span class="meta-item"> <?php echo htmlspecialchars($placement['academic_year']); ?></span>
-                                    <span class="meta-sep">•</span>
-                                    <span class="meta-item">
-                                        <?php echo formatDate($placement['start_date'], 'd M Y'); ?>
-                                        → <?php echo formatDate($placement['end_date'], 'd M Y'); ?>
-                                    </span>
+                                    <?php if (!empty($placement['start_date']) && !empty($placement['end_date'])): ?>
+                                        <?php if (!empty($placement['academic_year'])): ?>
+                                            <span class="meta-item"><?php echo htmlspecialchars($placement['academic_year']); ?></span>
+                                            <span class="meta-sep">•</span>
+                                        <?php endif; ?>
+                                        <span class="meta-item">
+                                            <?php echo formatDate($placement['start_date'], 'd M Y'); ?>
+                                            → <?php echo formatDate($placement['end_date'], 'd M Y'); ?>
+                                        </span>
+                                    <?php else: ?>
+                                        <span class="meta-item">Awaiting admin-scheduled internship dates</span>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         </div>
@@ -160,10 +166,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <!-- Body -->
                     <div class="placement-body">
                         <div class="placement-details">
-                            <div class="detail-item">
-                                <span class="detail-label">Supervisor</span>
-                                <span class="detail-value"><?php echo htmlspecialchars($placement['supervisor_name']); ?></span>
-                            </div>
+                            <?php if (!empty($placement['supervisor_name'])): ?>
+                                <div class="detail-item">
+                                    <span class="detail-label">Supervisor</span>
+                                    <span class="detail-value"><?php echo htmlspecialchars($placement['supervisor_name']); ?></span>
+                                </div>
+                            <?php endif; ?>
 
                             <?php if (!empty($placement['supervisor_email'])): ?>
                                 <div class="detail-item">
@@ -223,7 +231,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
                         <!-- Pending message -->
                         <?php if ($placement['status'] === 'pending'): ?>
                             <div class="admin-remarks pending-info">
-                                <div class="remarks-icon">⏳</div>
                                 <div class="remarks-content">
                                     <strong>Awaiting Review</strong>
                                     <p>Your placement is pending review by the internship office and your faculty administrator.</p>

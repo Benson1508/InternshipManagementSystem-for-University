@@ -128,11 +128,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
     <!-- Back + actions -->
     <div class="top-bar">
-        <a href="<?php echo BASE_URL; ?>/<?php echo isMainAdmin() ? 'admin/supervisors/list_assignments.php' : 'supervisor/dashboard.php'; ?>"
+        <a href="<?php echo BASE_URL; ?>/<?php echo (isMainAdmin() || isFacultyAdmin()) ? 'admin/supervisors/list_assignments.php' : 'supervisor/dashboard.php'; ?>"
            class="back-link">← Back to Assignments</a>
 
         <div class="top-actions">
-            <?php if (isMainAdmin()): ?>
+            <?php if (isMainAdmin() || isFacultyAdmin()): ?>
                 <a href="<?php echo BASE_URL; ?>/admin/supervisors/assign_supervisor.php?assignment_id=<?php echo $assignmentId; ?>"
                    class="btn btn-secondary"> Edit Assignment</a>
             <?php endif; ?>
@@ -400,7 +400,12 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <?php else: ?>
                 <?php foreach ($periods as $p):
                     $isDone = ($p['status'] === 'done');
-                    $isExpired = !$isDone && isSupervisionPeriodExpired($p['expected_end_date'] ?? null);
+                    $isInactive = ($p['status'] === 'inactive');
+                    $isExpired = !$isDone && ($isInactive || isSupervisionPeriodExpired($p['expected_end_date'] ?? null));
+                    $extensionMinDate = max(
+                        date('Y-m-d'),
+                        date('Y-m-d', strtotime($p['expected_end_date'] . ' +1 day'))
+                    );
                 ?>
                     <div class="period-row <?php echo $isDone ? 'period-done' : ($isExpired ? 'period-expired' : 'period-pending'); ?>">
                         <div class="period-main">
@@ -410,7 +415,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                     <?php echo htmlspecialchars($p['period_label']); ?>
                                 </span>
                                 <span class="period-badge <?php echo $isDone ? 'badge-done' : ($isExpired ? 'badge-expired' : 'badge-pending'); ?>">
-                                    <?php echo $isDone ? 'Done' : ($isExpired ? 'Expired — unconfirmed' : '⏳ Pending'); ?>
+                                    <?php echo $isDone ? 'Done' : ($isInactive ? 'Inactive — admin extension required' : ($isExpired ? 'Expired — unconfirmed' : 'Pending')); ?>
                                 </span>
                             </div>
                             <div class="period-dates">
@@ -443,12 +448,25 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                     <input type="hidden" name="period_id" value="<?php echo (int)$p['period_id']; ?>">
                                     <input type="hidden" name="assignment_id" value="<?php echo $assignmentId; ?>">
                                     <button type="submit" class="btn btn-warning btn-sm">
-                                        ↩ Reopen
+                                        Reopen
                                     </button>
+                                </form>
+                            <?php elseif ($isExpired && (isMainAdmin() || isFacultyAdmin())): ?>
+                                <form method="POST"
+                                      action="<?php echo BASE_URL; ?>/admin/supervisors/extend_single_period.php"
+                                      onsubmit="return confirm('Extend this expired supervision period?');">
+                                    <?php echo csrfField(); ?>
+                                    <input type="hidden" name="period_id" value="<?php echo (int)$p['period_id']; ?>">
+                                    <input type="hidden" name="assignment_id" value="<?php echo $assignmentId; ?>">
+                                    <label for="extend-period-<?php echo (int)$p['period_id']; ?>">Extend until</label>
+                                    <input id="extend-period-<?php echo (int)$p['period_id']; ?>"
+                                           name="new_end_date" type="date" class="form-control"
+                                           min="<?php echo htmlspecialchars($extensionMinDate); ?>" required>
+                                    <button type="submit" class="btn btn-warning btn-sm">Extend Period</button>
                                 </form>
                             <?php elseif (!$isDone): ?>
                                 <span class="waiting-label">
-                                    Waiting on supervisor
+                                    <?php echo $isExpired ? 'Expired — admin extension required' : 'Waiting on supervisor'; ?>
                                 </span>
                             <?php else: ?>
                                 <span class="waiting-label">Confirmed</span>
@@ -478,7 +496,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                             <?php
                             switch ($log['action']) {
                                 case 'confirmed': echo ''; break;
-                                case 'reopened':  echo '↩'; break;
+                                case 'reopened':  echo ''; break;
                                 case 'assigned':  echo ''; break;
                                 default:          echo '•';
                             }

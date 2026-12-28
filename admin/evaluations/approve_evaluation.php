@@ -13,6 +13,8 @@ require_once dirname(__DIR__, 2) . '/config/config.php';
 require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
+require_once dirname(__DIR__, 2) . '/includes/industry_assessment.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 $facultyScope = getFacultyScope();
 if (isMainAdmin()) {
@@ -36,6 +38,7 @@ $evaluation = dbFetchOne(
             s.course,
             s.faculty_id,
             s.email as student_email,
+            emp.user_id AS employer_user_id,
             emp.company_name,
             emp.contact_name as employer_contact,
             i.title as internship_title,
@@ -66,11 +69,25 @@ if ($facultyScope !== null && (int)$evaluation['faculty_id'] !== (int)$facultySc
     exit;
 }
 
+if ($evaluation['status'] === 'draft') {
+    setFlash('error', 'Evaluation not found.');
+    redirect(BASE_URL . '/admin/evaluations/list_evaluations.php');
+    exit;
+}
+
 if ($evaluation['status'] !== 'pending') {
     setFlash('warning', 'This evaluation has already been ' . $evaluation['status'] . '.');
     redirect(BASE_URL . '/admin/evaluations/view_evaluation.php?id=' . $evaluationId);
     exit;
 }
+$formRevision = evaluationFormGetById('employer', $evaluation['form_template_id'] ?? null);
+$hasDynamicResponses = !empty($evaluation['assessment_responses_json']);
+$assessmentScores = $hasDynamicResponses
+    ? evaluationFormDecodeScores($evaluation['assessment_responses_json'], $formRevision['template'])
+    : decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
+$assessmentTotal = isset($evaluation['assessment_total_score']) && $evaluation['assessment_total_score'] !== null
+    ? (float)$evaluation['assessment_total_score']
+    : ($assessmentScores !== null ? industryAssessmentTotal($assessmentScores) : null);
 
 // ============================================
 // POST handler
@@ -91,7 +108,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     [
                         'status'      => 'approved',
                         'approved_by' => $_SESSION['user_id'],
-                        'approved_at' => date('Y-m-d H:i:s')
+                        'approved_at' => date('Y-m-d H:i:s'),
+                        'rejection_reason' => null
                     ],
                     'evaluation_id = ?',
                     [$evaluationId]
@@ -127,6 +145,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($status === 'rejected') {
             if (empty($reason)) {
                 setFlash('error', 'Please provide a reason for rejecting the evaluation.');
+            } elseif (strlen($reason) > 5000) {
+                setFlash('error', 'The rejection reason must be 5,000 characters or fewer.');
             } else {
                 try {
                     dbBeginTransaction();
@@ -136,7 +156,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         [
                             'status'      => 'rejected',
                             'approved_by' => $_SESSION['user_id'],
-                            'approved_at' => date('Y-m-d H:i:s')
+                            'approved_at' => date('Y-m-d H:i:s'),
+                            'rejection_reason' => $reason
                         ],
                         'evaluation_id = ?',
                         [$evaluationId]
@@ -151,6 +172,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
 
                     dbCommit();
+
+                    createNotification(
+                        (int)$evaluation['employer_user_id'],
+                        'The evaluation for ' . $evaluation['student_name'] . ' was returned for revision. Feedback: ' . $reason,
+                        BASE_URL . '/employer/evaluate_student.php?evaluation_id=' . $evaluationId
+                    );
 
                     setFlash('warning', 'Evaluation rejected successfully.');
                     redirect(BASE_URL . '/admin/evaluations/view_evaluation.php?id=' . $evaluationId);
@@ -222,32 +249,27 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             </div>
 
             <div class="details-section full-width">
-                <h4>⭐ Evaluation Scores</h4>
-                <div class="scores-grid">
-                    <?php
-                    $scoreFields = [
-                        'score_performance'     => 'Performance',
-                        'score_communication'   => 'Communication',
-                        'score_initiative'      => 'Initiative',
-                        'score_teamwork'        => 'Teamwork',
-                        'score_professionalism' => 'Professionalism',
-                    ];
-                    foreach ($scoreFields as $field => $label):
-                        $val = (int)$evaluation[$field];
+                <h4><?php echo htmlspecialchars($formRevision['template']['title']); ?></h4>
+                <p><?php echo htmlspecialchars($formRevision['template']['instructions']); ?></p>
+                <table class="assessment-table">
+                    <thead><tr><th>Section</th><th>Maximum marks</th><th>Score</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($formRevision['template']['criteria'] as $criterion):
+                        $score = $assessmentScores[$criterion['id']] ?? null;
+                        $maximum = $hasDynamicResponses ? (float)$criterion['max_marks'] : 4;
                     ?>
-                    <div class="score-item">
-                        <span class="score-label"><?php echo $label; ?></span>
-                        <span class="score-value"><?php echo $val; ?>/5</span>
-                        <div class="score-bar">
-                            <div class="score-fill" style="width: <?php echo ($val / 5) * 100; ?>%;"></div>
-                        </div>
-                    </div>
+                        <tr>
+                            <th scope="row">
+                                <?php echo htmlspecialchars($criterion['label']); ?>
+                                <?php if ($criterion['description'] !== ''): ?><small><?php echo htmlspecialchars($criterion['description']); ?></small><?php endif; ?>
+                            </th>
+                            <td><?php echo htmlspecialchars((string)$maximum); ?></td>
+                            <td><?php echo $score === null ? 'Not tested' : htmlspecialchars((string)$score); ?></td>
+                        </tr>
                     <?php endforeach; ?>
-                    <div class="score-item overall">
-                        <span class="score-label">Overall Score</span>
-                        <span class="score-value overall-score"><?php echo number_format((float)$evaluation['overall_score'], 2); ?>/5</span>
-                    </div>
-                </div>
+                    </tbody>
+                    <tfoot><tr><th colspan="2">Total score</th><th><?php echo $assessmentTotal === null ? 'Not available' : number_format($assessmentTotal, 2) . ' / 40'; ?></th></tr></tfoot>
+                </table>
             </div>
 
             <div class="details-section full-width">
@@ -321,7 +343,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     </label>
                     <textarea id="reason" name="reason" class="form-control" rows="3"
                               placeholder="Please provide a detailed reason for rejecting this evaluation..."></textarea>
-                    <div class="form-hint">The student will be notified of the rejection and reason.</div>
+                    <div class="form-hint">The employer will be notified and can revise and resubmit this evaluation.</div>
                 </div>
             </div>
 

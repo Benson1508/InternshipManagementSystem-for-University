@@ -1,6 +1,6 @@
 <?php
 $pageTitle = 'Bulk Upload Students';
-$pageSubtitle = 'Create student accounts from a CSV file';
+$pageSubtitle = 'Create student accounts from a CSV or Excel file';
 
 define('REQUIRE_LOGIN', true);
 define('REQUIRE_ADMIN', true);
@@ -39,24 +39,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'uploa
 
     if (!$errors) {
         if (!isset($_FILES['import_file']) || $_FILES['import_file']['error'] === UPLOAD_ERR_NO_FILE) {
-            $uploadError = 'Choose a CSV file to upload.';
+            $uploadError = 'Choose a CSV or Excel file to upload.';
         } elseif ($_FILES['import_file']['error'] !== UPLOAD_ERR_OK) {
-            $uploadError = 'The upload failed. Please try again with a smaller CSV file.';
+            $uploadError = 'The upload failed. Please try again with a smaller file.';
         } elseif ($_FILES['import_file']['size'] > 5 * 1024 * 1024) {
-            $uploadError = 'The CSV file must be no larger than 5 MB.';
-        } elseif (strtolower(pathinfo($_FILES['import_file']['name'], PATHINFO_EXTENSION)) !== 'csv') {
-            $uploadError = 'Only CSV files are supported.';
+            $uploadError = 'The file must be no larger than 5 MB.';
         } else {
+            $extension = strtolower(pathinfo($_FILES['import_file']['name'], PATHINFO_EXTENSION));
             try {
-                $result = parseStudentCsv($_FILES['import_file']['tmp_name'], $defaultFacultyId, $facultyScope);
+                $result = parseStudentImportFile(
+                    $_FILES['import_file']['tmp_name'],
+                    $extension,
+                    $defaultFacultyId,
+                    $facultyScope
+                );
                 $previewToken = bin2hex(random_bytes(24));
                 $_SESSION['student_import_previews'][$previewToken] = $result;
                 $step = 'preview';
             } catch (Throwable $e) {
-                error_log('Student CSV preview failed: ' . $e->getMessage());
+                error_log('Student file preview failed: ' . $e->getMessage());
                 $uploadError = $e instanceof StudentImportException
                     ? $e->getMessage()
-                    : 'The CSV could not be processed. Please check the file and try again.';
+                    : 'The CSV or Excel file could not be processed. Please check the file and try again.';
             }
         }
     }
@@ -70,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
     $previewToken = (string)($_POST['preview_token'] ?? '');
     $preview = $_SESSION['student_import_previews'][$previewToken] ?? null;
     if (!$errors && (!preg_match('/^[a-f0-9]{48}$/', $previewToken) || !is_array($preview) || empty($preview['rows']))) {
-        $errors[] = 'The preview has expired. Upload the CSV again.';
+        $errors[] = 'The preview has expired. Upload the file again.';
     }
 
     if (!$errors) {
@@ -84,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
             error_log('Bulk student import failed: ' . $e->getMessage());
             $errors[] = $e instanceof StudentImportException
                 ? $e->getMessage()
-                : 'The import could not be completed. No students were created; please review the CSV and try again.';
+                : 'The import could not be completed. No students were created; please review the file and try again.';
             $result = $preview;
             $step = 'preview';
         }
@@ -154,7 +158,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <?php else: ?>
             <div class="alert alert-warning">No student accounts were created.</div>
         <?php endif; ?>
-        <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/admin/students/bulk_upload.php">Upload Another CSV</a>
+        <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/admin/students/bulk_upload.php">Upload Another File</a>
         <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/admin/students/list_students.php">View Students</a>
 
     <?php elseif ($step === 'preview' && $result): ?>
@@ -172,7 +176,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </div>
         <div class="card table-wrapper">
             <table>
-                <thead><tr><th>CSV Row</th><th>Name</th><th>Email</th><th>Student Number</th><th>Registration Number</th><th>Course</th><th>Faculty</th><th>Phone</th><th>Result</th></tr></thead>
+                <thead><tr><th>File Row</th><th>Name</th><th>Email</th><th>Student Number</th><th>Registration Number</th><th>Course</th><th>Faculty</th><th>Phone</th><th>Result</th></tr></thead>
                 <tbody>
                 <?php foreach ($result['rows'] as $row): ?>
                     <tr>
@@ -202,20 +206,22 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             </form>
         <?php else: ?>
             <div class="alert alert-warning">There are no valid rows to import.</div>
-            <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/admin/students/bulk_upload.php">Upload Another CSV</a>
+            <a class="btn btn-secondary" href="<?php echo BASE_URL; ?>/admin/students/bulk_upload.php">Upload Another File</a>
         <?php endif; ?>
 
     <?php else: ?>
         <div class="page-intro">
             <h1>Bulk Upload Students</h1>
-            <p>Upload a CSV to create student accounts. Each student receives a temporary password by email and must change it after signing in.</p>
+            <p>Upload a CSV or Excel workbook to create student accounts. Each student receives a temporary password by email and must change it after signing in.</p>
         </div>
         <?php if ($errors || $uploadError): ?>
             <div class="alert alert-danger"><?php echo htmlspecialchars(implode(' ', $errors) . ' ' . $uploadError); ?></div>
         <?php endif; ?>
         <div class="alert alert-info">
-            Required CSV columns: <strong>Full Name, Email, Student Number, Registration Number, Course, Phone</strong>.
+            Required columns: <strong>Full Name, Email, Student Number, Registration Number, Course, Phone</strong>.
             Add a Faculty column or select a default faculty below.
+            For Excel files, put the headers and student rows on the first worksheet and replace formulas with their values.
+            Keep student numbers and phone numbers as text or format them as 10 digits to preserve leading zeroes.
             Student numbers and phone numbers must each be 10 digits; registration number must match the system format.
         </div>
         <div class="card">
@@ -223,14 +229,15 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <?php echo csrfField(); ?>
                 <input type="hidden" name="action" value="upload">
                 <div class="form-group">
-                    <label for="import_file">CSV file (maximum 5 MB, 500 rows)</label>
-                    <input type="file" name="import_file" id="import_file" accept=".csv,text/csv" required>
+                    <label for="import_file">CSV or Excel file (maximum 5 MB, 500 rows)</label>
+                    <input type="file" name="import_file" id="import_file"
+                           accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" required>
                 </div>
                 <?php if ($isMainAdmin): ?>
                     <div class="form-group">
-                        <label for="default_faculty_id">Default faculty (used when the CSV Faculty column is blank)</label>
+                        <label for="default_faculty_id">Default faculty (used when the Faculty column is blank)</label>
                         <select name="default_faculty_id" id="default_faculty_id">
-                            <option value="0">Choose in CSV</option>
+                            <option value="0">Choose in uploaded file</option>
                             <?php foreach ($faculties as $faculty): ?>
                                 <option value="<?php echo (int)$faculty['faculty_id']; ?>" <?php echo $defaultFacultyId === (int)$faculty['faculty_id'] ? 'selected' : ''; ?>>
                                     <?php echo htmlspecialchars($faculty['faculty_name']); ?>
@@ -241,7 +248,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <?php else: ?>
                     <p>Students will be assigned to your faculty: <strong><?php echo htmlspecialchars($faculties[0]['faculty_name'] ?? ''); ?></strong>.</p>
                 <?php endif; ?>
-                <button type="submit" class="btn btn-primary">Preview CSV</button>
+                <button type="submit" class="btn btn-primary">Preview File</button>
                 <button type="button" class="btn btn-secondary" onclick="downloadStudentTemplate()">Download Sample CSV</button>
             </form>
         </div>

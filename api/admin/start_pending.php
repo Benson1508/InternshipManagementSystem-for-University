@@ -3,6 +3,7 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/middleware/verify_token.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 require_once dirname(__DIR__, 2) . '/includes/internship_cycles.php';
+require_once dirname(__DIR__, 2) . '/includes/internship_start_notification.php';
 
 $admin = requireApiUser();
 if (empty($admin['is_admin'])) {
@@ -65,11 +66,14 @@ foreach (['internship_start', 'internship_end', 'p1_start', 'p1_end', 'p2_start'
     if (!validateDate($value)) {
         apiJson(['success' => false, 'message' => ucfirst(str_replace('_', ' ', $field)) . ' must be a valid date.'], 422);
     }
+    if (!validateDateNotInPast($value)) {
+        apiJson(['success' => false, 'message' => ucfirst(str_replace('_', ' ', $field)) . ' must be today or later.'], 422);
+    }
     $values[$field] = $value;
 }
 
-if (strtotime($values['internship_end']) < strtotime($values['internship_start'])) {
-    apiJson(['success' => false, 'message' => 'Internship end date must be on or after its start date.'], 422);
+if (strtotime($values['internship_end']) <= strtotime($values['internship_start'])) {
+    apiJson(['success' => false, 'message' => 'Internship end date must be after its start date.'], 422);
 }
 foreach ([1, 2] as $periodNumber) {
     $periodStart = $values['p' . $periodNumber . '_start'];
@@ -110,9 +114,12 @@ try {
     dbBeginTransaction();
     $transactionStarted = true;
     $pendingInternships = dbFetchAll(
-        "SELECT i.internship_id, s.student_id, s.user_id, s.full_name
+        "SELECT i.internship_id, i.title, s.student_id, s.user_id, s.full_name,
+                u.email AS student_email, e.company_name
          FROM internships i
          JOIN students s ON s.student_id = i.student_id
+         JOIN users u ON u.user_id = s.user_id
+         JOIN employers e ON e.employer_id = i.employer_id
          WHERE {$where}
          ORDER BY i.internship_id
          FOR UPDATE",
@@ -225,22 +232,22 @@ try {
     apiJson(['success' => false, 'message' => 'An error occurred while starting pending internships. No changes were saved.'], 500);
 }
 
-$notificationFailures = 0;
+$dashboardNotificationFailures = 0;
+$emailQueueFailures = 0;
 foreach ($started as $internship) {
-    if (empty($internship['user_id'])) {
-        continue;
+    $delivery = notifyStudentInternshipStarted(
+        (int)$internship['internship_id'],
+        (int)$internship['user_id'],
+        (string)$internship['student_email'],
+        (string)$internship['full_name'],
+        (string)$internship['title'],
+        (string)$internship['company_name']
+    );
+    if (!$delivery['dashboard']) {
+        $dashboardNotificationFailures++;
     }
-    try {
-        if (!createNotification(
-            (int)$internship['user_id'],
-            'Your internship has started and is now in progress.',
-            BASE_URL . '/student/dashboard.php'
-        )) {
-            $notificationFailures++;
-        }
-    } catch (Throwable $notificationError) {
-        $notificationFailures++;
-        error_log('Mobile internship start notification failed: ' . $notificationError->getMessage());
+    if (!$delivery['email_queued']) {
+        $emailQueueFailures++;
     }
 }
 
@@ -255,8 +262,13 @@ if ($selectedCycle && $started) {
 if ($unassignedCount > 0) {
     $message .= ' ' . $unassignedCount . ' started without supervision periods because no active supervisor was assigned.';
 }
-if ($notificationFailures > 0) {
-    $message .= ' ' . $notificationFailures . ' student notification' . ($notificationFailures === 1 ? ' could' : 's could') . ' not be sent.';
+if ($dashboardNotificationFailures > 0) {
+    $message .= ' ' . $dashboardNotificationFailures . ' dashboard notification' .
+        ($dashboardNotificationFailures === 1 ? ' could' : 's could') . ' not be saved.';
+}
+if ($emailQueueFailures > 0) {
+    $message .= ' ' . $emailQueueFailures . ' student email' .
+        ($emailQueueFailures === 1 ? ' could' : 's could') . ' not be queued.';
 }
 
 apiJson([
@@ -264,5 +276,7 @@ apiJson([
     'message' => $message,
     'started_count' => count($started),
     'unassigned_count' => $unassignedCount,
-    'notification_failures' => $notificationFailures,
+    'notification_failures' => $dashboardNotificationFailures + $emailQueueFailures,
+    'dashboard_notification_failures' => $dashboardNotificationFailures,
+    'email_queue_failures' => $emailQueueFailures,
 ]);

@@ -12,7 +12,7 @@ require_once dirname(__DIR__) . '/includes/supervision_automation.php';
 
 try {
     $notified = notifyExpiredSupervisionPeriods();
-    echo "Notified admins about {$notified} expired supervision period(s)." . PHP_EOL;
+    echo "Notified admins and supervisors about {$notified} expired supervision period(s)." . PHP_EOL;
 } catch (Throwable $error) {
     error_log('Error notifying admins about expired supervisions: ' . $error->getMessage());
     fwrite(STDERR, 'Could not process expired supervision periods.' . PHP_EOL);

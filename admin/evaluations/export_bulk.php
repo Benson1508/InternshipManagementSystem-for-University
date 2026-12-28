@@ -11,6 +11,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/industry_assessment.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 // Get filter parameters
 $facultyId = isset($_GET['faculty']) ? (int)$_GET['faculty'] : null;
@@ -550,16 +551,29 @@ foreach ($evaluations as $index => $evaluation) {
         </body>
         </html>';
 
-        $industryScores = decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
+        $formRevision = evaluationFormGetById('employer', $evaluation['form_template_id'] ?? null);
+        $hasDynamicIndustryScores = !empty($evaluation['assessment_responses_json']);
+        $industryScores = $hasDynamicIndustryScores
+            ? evaluationFormDecodeScores($evaluation['assessment_responses_json'], $formRevision['template'])
+            : decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
         if ($industryScores !== null) {
+            $industryTotal = isset($evaluation['assessment_total_score']) && $evaluation['assessment_total_score'] !== null
+                ? (float)$evaluation['assessment_total_score']
+                : industryAssessmentTotal($industryScores);
             $assessmentRows = '';
-            foreach (industryAssessmentObjectives() as $objective => $label) {
-                $ratingValue = $industryScores[$objective] === null ? 'Not tested' : (int)$industryScores[$objective] . ' / 4';
-                $assessmentRows .= '<tr><th>' . htmlspecialchars($label) . '</th><td>' . htmlspecialchars($ratingValue) . '</td></tr>';
+            foreach ($formRevision['template']['criteria'] as $criterion) {
+                $score = $industryScores[$criterion['id']] ?? null;
+                $maximum = $hasDynamicIndustryScores ? (float)$criterion['max_marks'] : 4;
+                $description = $criterion['description'] !== ''
+                    ? '<br><small>' . htmlspecialchars($criterion['description']) . '</small>'
+                    : '';
+                $assessmentRows .= '<tr><th>' . htmlspecialchars($criterion['label']) . $description . '</th><td>'
+                    . htmlspecialchars((string)$maximum) . '</td><td>'
+                    . ($score === null ? 'Not tested' : htmlspecialchars((string)$score)) . '</td></tr>';
             }
-            $assessmentSection = '<table class="scores-table"><thead><tr><th>Objective</th><th>Rating</th></tr></thead>'
-                . '<tbody>' . $assessmentRows . '</tbody><tfoot><tr><th>Total Score</th><th>'
-                . (int)industryAssessmentTotal($industryScores) . ' / 40</th></tr></tfoot></table>'
+            $assessmentSection = '<table class="scores-table"><thead><tr><th>Section</th><th>Maximum marks</th><th>Score</th></tr></thead>'
+                . '<tbody>' . $assessmentRows . '</tbody><tfoot><tr><th colspan="2">Total Score</th><th>'
+                . number_format((float)$industryTotal, 2) . ' / 40</th></tr></tfoot></table>'
                 . '<div class="font-bold">Supervisor Sign &amp; Stamp</div><div class="comments-box">'
                 . htmlspecialchars($evaluation['supervisor_signature'] ?? '') . '</div>';
             $sectionStart = strpos($html, '<table class="scores-table">');

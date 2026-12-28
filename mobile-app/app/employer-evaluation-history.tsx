@@ -1,11 +1,11 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { getEmployerEvaluationHistory } from '../lib/api';
+import { getEmployerEvaluationHistory, type EmployerEvaluationHistoryRow } from '../lib/api';
 import EmployerBackButton from '../components/EmployerBackButton';
 
 const colors = { ink: '#2F3B52', muted: '#6B7789', paper: '#F7F9FC', white: '#FFFFFF', accent: '#4F9A94', accentLight: '#DDEFEA', line: '#E3E9F0', warning: '#E4B75B', danger: '#D08770' };
-type Evaluation = Record<string, string | number | null>;
+type Evaluation = EmployerEvaluationHistoryRow;
 const statuses = [{ key: '', label: 'All' }, { key: 'pending', label: 'Pending' }, { key: 'approved', label: 'Approved' }, { key: 'rejected', label: 'Rejected' }];
 const objectives = [
   ['business_knowledge', 'Business Knowledge'], ['professional_conduct', 'Professional Conduct'], ['motivation', 'Motivation'],
@@ -14,7 +14,7 @@ const objectives = [
   ['time_management', 'Time Management'],
 ];
 
-function parseAssessment(value: string | number | null): Record<string, number | null> | null {
+function parseAssessment(value: unknown): Record<string, number | null> | null {
   if (typeof value !== 'string') return null;
   try {
     const parsed: unknown = JSON.parse(value);
@@ -28,6 +28,22 @@ function parseAssessment(value: string | number | null): Record<string, number |
       else return null;
     }
     return result;
+  } catch {
+    return null;
+  }
+}
+
+function parseDynamicResponses(value: unknown): Record<string, number> | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const scores: Record<string, number> = {};
+    for (const [key, score] of Object.entries(parsed)) {
+      if (typeof score !== 'number' || !Number.isFinite(score) || score < 0) return null;
+      scores[key] = score;
+    }
+    return scores;
   } catch {
     return null;
   }
@@ -70,15 +86,48 @@ export default function EmployerEvaluationHistoryScreen() {
         <View style={styles.cardTop}><View style={styles.cardTitle}><Text style={styles.student}>{String(evaluation.student_name || '')}</Text><Text style={styles.meta}>{String(evaluation.student_number || '')} · {String(evaluation.course || '')}</Text></View><Text style={[styles.badge, evaluation.status === 'approved' ? styles.approved : evaluation.status === 'rejected' ? styles.rejected : styles.pending]}>{String(evaluation.status || '')}</Text></View>
         <Text style={styles.internship}>{String(evaluation.internship_title || '')}</Text>
         {(() => {
-          const assessment = parseAssessment(evaluation.assessment_scores);
-          const total = assessment ? Object.values(assessment).reduce<number>((sum, value) => sum + (typeof value === 'number' ? value : 0), 0) : 0;
+          const legacyAssessment = parseAssessment(evaluation.assessment_scores);
+          const dynamicScores = parseDynamicResponses(evaluation.assessment_responses_json);
+          const form = evaluation.assessment_form;
+          const sections = form?.criteria ?? [];
+          const hasDynamicAssessment = dynamicScores !== null && sections.length > 0;
+          const storedTotal = evaluation.assessment_total_score;
+          const total = storedTotal !== null && storedTotal !== undefined && storedTotal !== ''
+            ? Number(storedTotal)
+            : dynamicScores
+              ? Object.values(dynamicScores).reduce<number>((sum, value) => sum + value, 0)
+              : legacyAssessment
+              ? Object.values(legacyAssessment).reduce<number>((sum, value) => sum + (typeof value === 'number' ? value : 0), 0)
+              : null;
+          const criteriaRows = hasDynamicAssessment
+            ? sections.map((section) => ({
+              label: section.label,
+              value: dynamicScores[section.id] === undefined
+                ? '—'
+                : `${dynamicScores[section.id]} / ${section.max_marks}`,
+            }))
+            : legacyAssessment
+              ? (sections.length
+                ? sections.map((section) => ({
+                  label: section.label,
+                  value: legacyAssessment[section.id] === null || legacyAssessment[section.id] === undefined
+                    ? 'NT'
+                    : `${legacyAssessment[section.id]} / 4`,
+                }))
+                : objectives.map(([key, label]) => ({
+                  label,
+                  value: legacyAssessment[key] === null ? 'NT' : `${legacyAssessment[key]} / 4`,
+                })))
+              : [
+                ['Performance', evaluation.score_performance], ['Communication', evaluation.score_communication],
+                ['Initiative', evaluation.score_initiative], ['Teamwork', evaluation.score_teamwork],
+                ['Professionalism', evaluation.score_professionalism],
+              ].map(([label, value]) => ({ label: String(label), value: String(value ?? '—') }));
           return <>
-            <View style={styles.scoreRow}><Text style={styles.score}>{assessment ? `${total} / 40` : <>{Number(evaluation.overall_score || 0).toFixed(1)}<Text style={styles.scoreMax}> / 5</Text></>}</Text><Text style={styles.meta}>Submitted {String(evaluation.submitted_at || '')}</Text></View>
-            <View style={styles.criteria}>{(assessment ? objectives.map(([key, label]) => [label, assessment[key]]) : [
-              ['Performance', evaluation.score_performance], ['Communication', evaluation.score_communication], ['Initiative', evaluation.score_initiative], ['Teamwork', evaluation.score_teamwork], ['Professionalism', evaluation.score_professionalism],
-            ]).map(([label, value]) => <View key={String(label)} style={styles.criterion}><Text style={styles.criterionValue}>{assessment ? (value === null ? 'NT' : String(value)) : String(value ?? '—')}</Text><Text style={styles.criterionLabel}>{String(label)}</Text></View>)}</View>
-            {assessment && evaluation.supervisor_signature ? <Text style={styles.comments}>Sign &amp; Stamp: {String(evaluation.supervisor_signature)}</Text> : null}
-            {!assessment && evaluation.comments ? <Text style={styles.comments} numberOfLines={4}>{String(evaluation.comments)}</Text> : null}
+            <View style={styles.scoreRow}><Text style={styles.score}>{total !== null ? <>{total.toFixed(2)}<Text style={styles.scoreMax}> / 40</Text></> : <>{Number(evaluation.overall_score || 0).toFixed(1)}<Text style={styles.scoreMax}> / 5</Text></>}</Text><Text style={styles.meta}>Submitted {String(evaluation.submitted_at || '')}</Text></View>
+            <View style={styles.criteria}>{criteriaRows.map(({ label, value }) => <View key={label} style={styles.criterion}><Text style={styles.criterionValue}>{value}</Text><Text style={styles.criterionLabel}>{label}</Text></View>)}</View>
+            {legacyAssessment && evaluation.supervisor_signature ? <Text style={styles.comments}>Sign &amp; Stamp: {String(evaluation.supervisor_signature)}</Text> : null}
+            {!legacyAssessment && evaluation.comments ? <Text style={styles.comments} numberOfLines={4}>{String(evaluation.comments)}</Text> : null}
           </>;
         })()}
         {evaluation.approved_by_email ? <Text style={styles.meta}>Reviewed by {String(evaluation.approved_by_email)}</Text> : null}

@@ -57,6 +57,10 @@ if ($placement['status'] !== 'pending') {
     redirect(BASE_URL . '/admin/placements/view_placement.php?id=' . $placementId);
 }
 
+$placementHasScheduledPeriod = !empty($placement['start_date'])
+    && !empty($placement['end_date'])
+    && !empty($placement['academic_year']);
+
 // Initialize variables
 $errors = [];
 
@@ -72,6 +76,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($decision, ['approved', 'rejected'])) {
             $errors[] = 'Please choose to approve or reject the placement.';
         }
+        if ($decision === 'approved' && !$placementHasScheduledPeriod) {
+            $errors[] = 'This placement cannot be approved until administrators schedule the internship period.';
+        }
 
         // Remarks required for rejections
         if ($decision === 'rejected' && empty($remarks)) {
@@ -86,6 +93,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($errors)) {
             try {
                 dbBeginTransaction();
+
+                dbFetchOne(
+                    'SELECT student_id FROM students WHERE student_id = ? FOR UPDATE',
+                    [$placement['student_id']]
+                );
+                $lockedPlacement = dbFetchOne(
+                    'SELECT status, start_date, end_date, academic_year
+                     FROM internship_placements
+                     WHERE placement_id = ?
+                     FOR UPDATE',
+                    [$placementId]
+                );
+                if (!$lockedPlacement || $lockedPlacement['status'] !== 'pending') {
+                    throw new DomainException('This placement has already been reviewed. Refresh the page.');
+                }
+                if (
+                    $decision === 'approved'
+                    && (empty($lockedPlacement['start_date']) || empty($lockedPlacement['end_date']) || empty($lockedPlacement['academic_year']))
+                ) {
+                    throw new DomainException('This placement cannot be approved until administrators schedule the internship period.');
+                }
 
                 $result = dbUpdate(
                     'internship_placements',
@@ -131,6 +159,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 redirect(BASE_URL . '/admin/placements/view_placement.php?id=' . $placementId);
 
+            } catch (DomainException $e) {
+                dbRollback();
+                $errors[] = $e->getMessage();
             } catch (Exception $e) {
                 dbRollback();
                 $errors[] = 'An error occurred: ' . $e->getMessage();
@@ -202,20 +233,26 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     <span class="summary-label">Company</span>
                     <span class="summary-value"><?php echo htmlspecialchars($placement['company_name']); ?></span>
                 </div>
-                <div class="summary-item">
-                    <span class="summary-label">Supervisor</span>
-                    <span class="summary-value"><?php echo htmlspecialchars($placement['supervisor_name']); ?></span>
-                </div>
+                <?php if (!empty($placement['supervisor_name'])): ?>
+                    <div class="summary-item">
+                        <span class="summary-label">Supervisor</span>
+                        <span class="summary-value"><?php echo htmlspecialchars($placement['supervisor_name']); ?></span>
+                    </div>
+                <?php endif; ?>
                 <div class="summary-item">
                     <span class="summary-label">Period</span>
                     <span class="summary-value">
-                        <?php echo formatDate($placement['start_date'], 'd M Y'); ?>
-                        → <?php echo formatDate($placement['end_date'], 'd M Y'); ?>
+                        <?php if ($placementHasScheduledPeriod): ?>
+                            <?php echo formatDate($placement['start_date'], 'd M Y'); ?>
+                            → <?php echo formatDate($placement['end_date'], 'd M Y'); ?>
+                        <?php else: ?>
+                            Awaiting admin schedule
+                        <?php endif; ?>
                     </span>
                 </div>
                 <div class="summary-item">
                     <span class="summary-label">Academic Year</span>
-                    <span class="summary-value"><?php echo htmlspecialchars($placement['academic_year']); ?></span>
+                    <span class="summary-value"><?php echo !empty($placement['academic_year']) ? htmlspecialchars($placement['academic_year']) : 'Pending schedule'; ?></span>
                 </div>
                 <div class="summary-item">
                     <span class="summary-label">Acceptance Letter</span>
@@ -237,6 +274,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <span class="card-subtitle">Approve or reject this placement</span>
         </div>
         <div class="card-body">
+            <?php if (!$placementHasScheduledPeriod): ?>
+                <div class="alert alert-warning">
+                    Approval will be available after administrators schedule the internship period. You can still reject the submission if needed.
+                </div>
+            <?php endif; ?>
             <form method="POST" action="" class="review-form" id="reviewForm">
                 <?php echo csrfField(); ?>
 
@@ -247,6 +289,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                name="decision"
                                value="approved"
                                id="decision_approve"
+                               <?php echo !$placementHasScheduledPeriod ? 'disabled' : ''; ?>
                                onchange="updateRemarksUI()">
                         <div class="decision-content">
                             <span class="decision-icon"></span>
@@ -307,7 +350,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
     <!-- Info card -->
     <div class="info-card">
-        <div class="info-icon">ℹ</div>
+        <div class="info-icon"></div>
         <div class="info-content">
             <h4>What happens when you submit?</h4>
             <ul>
@@ -684,7 +727,7 @@ document.addEventListener('DOMContentLoaded', function() {
         form.addEventListener('submit', function() {
             var btn = document.getElementById('submitBtn');
             btn.disabled = true;
-            btn.innerHTML = '⏳ Submitting...';
+            btn.innerHTML = 'Submitting...';
         });
     }
 });

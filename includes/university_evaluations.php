@@ -14,8 +14,12 @@ function universityEvaluationTableExists() {
     return $tableExists;
 }
 
-function universityEvaluationCriteria() {
-    return [
+function universityEvaluationCriteria($template = null) {
+    if (isset($template['criteria']) && array_is_list($template['criteria'])) {
+        return $template['criteria'];
+    }
+
+    $criteria = [
         [
             'key' => 'technical_learning',
             'score_column' => 'score_technical_learning',
@@ -87,9 +91,23 @@ function universityEvaluationCriteria() {
             'score_labels' => [10 => 'Excellent (A)', 8 => 'Good (B)', 5 => 'Competent (C)', 3 => 'Below Average (D)', 1 => 'Poor (E)']
         ]
     ];
+    foreach ($criteria as &$criterion) {
+        $configured = $template['criteria'][$criterion['key']] ?? [];
+        if (isset($configured['label'])) {
+            $criterion['label'] = $configured['label'];
+        }
+        if (isset($configured['description'])) {
+            $criterion['example'] = $configured['description'];
+        }
+    }
+    unset($criterion);
+    return $criteria;
 }
 
 function universityEvaluationTotal($evaluation) {
+    if (isset($evaluation['form_total_score']) && $evaluation['form_total_score'] !== null) {
+        return (float)$evaluation['form_total_score'];
+    }
     $total = 0;
     foreach (universityEvaluationCriteria() as $criterion) {
         $total += (int)($evaluation[$criterion['score_column']] ?? 0);
@@ -156,22 +174,22 @@ function getUniversityEvaluationMarksRegisterRows($facultyScope = null, $faculty
          LEFT JOIN (
              SELECT ue.internship_id,
                     ROUND(AVG(CASE WHEN ue.supervision_number = 1
-                        THEN ue.score_technical_learning +
+                        THEN COALESCE(ue.form_total_score, ue.score_technical_learning +
                              ue.score_planning_organising +
                              ue.score_professionalism +
                              ue.score_communication +
                              ue.score_motivation_commitment +
                              ue.score_responsiveness_flexibility +
-                             ue.score_analysis_judgement
+                             ue.score_analysis_judgement)
                     END), 2) AS first_supervision_score_out_of_40,
                     ROUND(AVG(CASE WHEN ue.supervision_number = 2
-                        THEN ue.score_technical_learning +
+                        THEN COALESCE(ue.form_total_score, ue.score_technical_learning +
                              ue.score_planning_organising +
                              ue.score_professionalism +
                              ue.score_communication +
                              ue.score_motivation_commitment +
                              ue.score_responsiveness_flexibility +
-                             ue.score_analysis_judgement
+                             ue.score_analysis_judgement)
                     END), 2) AS second_supervision_score_out_of_40,
                     GROUP_CONCAT(
                         DISTINCT NULLIF(ue.general_remarks, '')
@@ -185,12 +203,13 @@ function getUniversityEvaluationMarksRegisterRows($facultyScope = null, $faculty
          LEFT JOIN (
              SELECT e.internship_id,
                     ROUND(AVG(
+                        COALESCE(e.assessment_total_score, (
                         e.score_performance +
                         e.score_communication +
                         e.score_initiative +
                         e.score_teamwork +
                         e.score_professionalism
-                    ) * 40 / 25, 2) AS employer_score_out_of_40,
+                        ) * 40 / 25)), 2) AS employer_score_out_of_40,
                     GROUP_CONCAT(
                         DISTINCT NULLIF(e.comments, '')
                         ORDER BY e.submitted_at SEPARATOR ' | '

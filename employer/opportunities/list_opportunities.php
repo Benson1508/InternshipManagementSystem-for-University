@@ -195,7 +195,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
                     <?php if ($opp['pending_count'] > 0): ?>
                         <div class="opp-pending-hint">
-                            ⏳ <?php echo (int)$opp['pending_count']; ?> new application<?php echo $opp['pending_count'] == 1 ? '' : 's'; ?> awaiting review
+                            <?php echo (int)$opp['pending_count']; ?> new application<?php echo $opp['pending_count'] == 1 ? '' : 's'; ?> awaiting review
                         </div>
                     <?php endif; ?>
 

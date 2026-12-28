@@ -47,6 +47,9 @@ if ($facultyId !== null) {
 } else {
 	$where[] = "e.status = 'approved'";
 }
+if ($facultyId !== null) {
+	$where[] = "(e.status IS NULL OR e.status <> 'draft')";
+}
 if ($facultyId !== null && in_array($status, ['pending', 'approved', 'rejected'], true)) {
 	$where[] = 'e.status = ?';
 	$params[] = $status;

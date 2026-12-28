@@ -1,0 +1,6 @@
+Options -MultiViews
+RewriteEngine On
+
+RewriteRule ^evaluations/?$ evaluations.php [QSA,L]
+RewriteRule ^results/([0-9]+)/?$ results.php?student_id=$1 [QSA,L]
+RewriteRule ^presentation/status/([0-9]+)/?$ presentation_status.php?student_id=$1 [QSA,L]

@@ -7,27 +7,45 @@ $pageTitle = 'My Students';
 $pageSubtitle = 'Students you supervise, and the supervision periods for each';
 
 define('REQUIRE_LOGIN', true);
-define('REQUIRE_ROLE', 'supervisor');
 
 require_once dirname(__DIR__) . '/config/config.php';
 require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/includes/functions.php';
 require_once dirname(__DIR__) . '/includes/auth_check.php';
 require_once dirname(__DIR__) . '/includes/supervision_automation.php';
+require_once dirname(__DIR__) . '/includes/university_evaluations.php';
+
+if (($_SESSION['role'] ?? '') === 'admin') {
+    requireAdmin();
+}
 
 // ============================================
 // Load this supervisor
 // ============================================
+if (($_SESSION['role'] ?? '') !== 'supervisor' && !isFacultyAdmin()) {
+    setFlash('error', 'Supervisor access is required.');
+    redirect(BASE_URL . '/admin/dashboard.php');
+    exit;
+}
+
 $supervisor = dbFetchOne(
-    "SELECT supervisor_id, full_name, title, department, faculty_id
+    "SELECT supervisor_id, full_name, title, department, faculty_id, status
      FROM university_supervisors
      WHERE user_id = ?",
     [$_SESSION['user_id']]
 );
 
-if (!$supervisor) {
+if (!$supervisor || (($_SESSION['role'] ?? '') === 'admin' && $supervisor['status'] !== 'active')) {
     setFlash('error', 'Supervisor profile not found.');
-    redirect(BASE_URL . '/auth/logout.php');
+    redirect(($_SESSION['role'] ?? '') === 'admin'
+        ? BASE_URL . '/admin/dashboard.php'
+        : BASE_URL . '/auth/logout.php');
+    exit;
+}
+
+if (isFacultyAdmin() && (int)$supervisor['faculty_id'] !== (int)getFacultyScope()) {
+    setFlash('error', 'This supervisor profile is not assigned to your faculty.');
+    redirect(BASE_URL . '/admin/dashboard.php');
     exit;
 }
 
@@ -36,8 +54,8 @@ $supervisorId = (int)$supervisor['supervisor_id'];
 // ============================================
 // Filters
 // ============================================
-$filter = isset($_GET['filter']) ? trim($_GET['filter']) : 'all';  // all | pending | done
-if (!in_array($filter, ['all', 'pending', 'done'], true)) {
+$filter = isset($_GET['filter']) ? trim($_GET['filter']) : 'all';  // all | pending | overdue | inactive | done
+if (!in_array($filter, ['all', 'pending', 'overdue', 'inactive', 'done'], true)) {
     $filter = 'all';
 }
 $search = isset($_GET['search']) ? trim($_GET['search']) : '';
@@ -83,6 +101,24 @@ $assignments = dbFetchAll(
     $assignmentParams
 );
 
+$evaluationByInternship = [];
+$universityEvaluationTableReady = universityEvaluationTableExists();
+$internshipIds = array_values(array_unique(array_map(static function ($assignment) {
+    return (int)$assignment['internship_id'];
+}, $assignments)));
+if ($universityEvaluationTableReady && $internshipIds) {
+    $placeholders = implode(',', array_fill(0, count($internshipIds), '?'));
+    $evaluations = dbFetchAll(
+        "SELECT internship_id, supervision_number, status
+         FROM university_supervisor_evaluations
+         WHERE supervisor_id = ? AND internship_id IN ($placeholders)",
+        array_merge([$supervisorId], $internshipIds)
+    );
+    foreach ($evaluations as $evaluation) {
+        $evaluationByInternship[(int)$evaluation['internship_id']][(int)$evaluation['supervision_number']] = $evaluation;
+    }
+}
+
 // ============================================
 // Load every period for those assignments in one query
 // ============================================
@@ -111,6 +147,8 @@ if (!empty($assignmentIds)) {
 // ============================================
 $filteredAssignments = [];
 $globalPendingCount = 0;
+$globalInactiveCount = 0;
+$globalOverdueCount = 0;
 $globalDoneCount    = 0;
 
 foreach ($assignments as $a) {
@@ -118,19 +156,35 @@ foreach ($assignments as $a) {
     $myPeriods = $periodsByAssignment[$aid] ?? [];
 
     $pendingHere = 0;
+    $inactiveHere = 0;
+    $overdueHere = 0;
     $doneHere    = 0;
     foreach ($myPeriods as $p) {
-        if ($p['status'] === 'done') $doneHere++;
-        else                         $pendingHere++;
+        if ($p['status'] === 'done') {
+            $doneHere++;
+        } elseif ($p['status'] === 'inactive' || isSupervisionPeriodExpired($p['expected_end_date'] ?? null)) {
+            $inactiveHere++;
+            if ($p['status'] !== 'inactive' && isSupervisionPeriodExpired($p['expected_end_date'] ?? null)) {
+                $overdueHere++;
+            }
+        } else {
+            $pendingHere++;
+        }
     }
     $globalPendingCount += $pendingHere;
+    $globalInactiveCount += $inactiveHere;
+    $globalOverdueCount += $overdueHere;
     $globalDoneCount    += $doneHere;
 
     // Apply the filter
     if ($filter === 'pending' && $pendingHere === 0) continue;
+    if ($filter === 'overdue' && $overdueHere === 0) continue;
+    if ($filter === 'inactive' && $inactiveHere === 0) continue;
     if ($filter === 'done'    && $doneHere === 0)    continue;
 
     $a['_pending_count'] = $pendingHere;
+    $a['_inactive_count'] = $inactiveHere;
+    $a['_overdue_count'] = $overdueHere;
     $a['_done_count']    = $doneHere;
     $a['_total_periods'] = count($myPeriods);
     $a['_periods']       = $myPeriods;
@@ -155,10 +209,17 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <div class="intro-text">
             <h1>My Students</h1>
             <p>
-                <?php if ($globalPendingCount > 0): ?>
+                <?php if ($globalPendingCount > 0 || $globalInactiveCount > 0): ?>
+                    <?php if ($globalPendingCount > 0): ?>
                     You have <strong><?php echo $globalPendingCount; ?></strong>
                     pending supervision<?php echo $globalPendingCount === 1 ? '' : 's'; ?>
                     across <?php echo count($assignments); ?> student<?php echo count($assignments) === 1 ? '' : 's'; ?>.
+                    <?php endif; ?>
+                    <?php if ($globalInactiveCount > 0): ?>
+                        <?php echo $globalPendingCount > 0 ? '<br>' : ''; ?>
+                        <strong><?php echo $globalInactiveCount; ?></strong> supervision period<?php echo $globalInactiveCount === 1 ? ' is' : 's are'; ?>
+                        inactive or expired. Only an administrator can extend<?php echo $globalInactiveCount === 1 ? ' it' : ' them'; ?>.
+                    <?php endif; ?>
                 <?php elseif (count($assignments) > 0): ?>
                     All supervisions are confirmed. No action needed right now.
                 <?php else: ?>
@@ -166,7 +227,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <?php endif; ?>
             </p>
         </div>
-        <a href="<?php echo BASE_URL; ?>/supervisor/dashboard.php" class="btn btn-secondary">
+        <a href="<?php echo BASE_URL . (isFacultyAdmin() ? '/admin/dashboard.php' : '/supervisor/dashboard.php'); ?>" class="btn btn-secondary">
             ← Dashboard
         </a>
     </div>
@@ -181,9 +242,23 @@ require_once dirname(__DIR__) . '/includes/header.php';
             </a>
             <a href="?<?php echo http_build_query(array_merge($_GET, ['filter' => 'pending', 'search' => $search])); ?>"
                class="tab <?php echo $filter === 'pending' ? 'active' : ''; ?>">
-                ⏳ With pending
+                With pending
                 <?php if ($globalPendingCount > 0): ?>
                     <span class="tab-count warn"><?php echo $globalPendingCount; ?></span>
+                <?php endif; ?>
+            </a>
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['filter' => 'overdue', 'search' => $search])); ?>"
+               class="tab <?php echo $filter === 'overdue' ? 'active' : ''; ?>">
+                Overdue
+                <?php if ($globalOverdueCount > 0): ?>
+                    <span class="tab-count warn"><?php echo $globalOverdueCount; ?></span>
+                <?php endif; ?>
+            </a>
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['filter' => 'inactive', 'search' => $search])); ?>"
+               class="tab <?php echo $filter === 'inactive' ? 'active' : ''; ?>">
+                Inactive / expired
+                <?php if ($globalInactiveCount > 0): ?>
+                    <span class="tab-count warn"><?php echo $globalInactiveCount; ?></span>
                 <?php endif; ?>
             </a>
             <a href="?<?php echo http_build_query(array_merge($_GET, ['filter' => 'done', 'search' => $search])); ?>"
@@ -217,6 +292,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <p>
                     <?php if ($filter === 'pending'): ?>
                         Nothing pending — all your supervisions are confirmed.
+                    <?php elseif ($filter === 'overdue'): ?>
+                        No overdue supervision periods need attention.
                     <?php elseif ($filter === 'done'): ?>
                         Nothing confirmed yet.
                     <?php else: ?>
@@ -230,8 +307,21 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <?php foreach ($filteredAssignments as $a):
                     $aid = (int)$a['assignment_id'];
                     $hasPending = ($a['_pending_count'] > 0);
+                    $hasInactive = ($a['_inactive_count'] > 0);
+                    $nextEvaluationRound = null;
+                    if ($universityEvaluationTableReady) {
+                        $studentEvaluations = $evaluationByInternship[(int)$a['internship_id']] ?? [];
+                        foreach ([1, 2] as $roundNumber) {
+                            $roundEvaluation = $studentEvaluations[$roundNumber] ?? null;
+                            if (!$roundEvaluation || in_array($roundEvaluation['status'], ['draft', 'rejected'], true)) {
+                                $nextEvaluationRound = $roundNumber;
+                                break;
+                            }
+                        }
+                        $nextEvaluationRound = $nextEvaluationRound ?? 2;
+                    }
                 ?>
-                    <div class="student-card <?php echo $hasPending ? 'has-pending' : 'all-done'; ?>">
+                    <div class="student-card <?php echo $hasPending ? 'has-pending' : ($hasInactive ? 'has-inactive' : 'all-done'); ?>">
 
                         <!-- Card header: student + internship -->
                         <div class="student-card-header">
@@ -256,9 +346,25 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             </div>
 
                             <div class="card-summary">
+                                <?php if ($a['assignment_status'] === 'active' && $nextEvaluationRound !== null): ?>
+                                    <a class="btn btn-primary btn-sm"
+                                       href="<?php echo BASE_URL; ?>/supervisor/evaluate_student.php?internship_id=<?php echo (int)$a['internship_id']; ?>&supervision_number=<?php echo $nextEvaluationRound; ?>">
+                                        Evaluate Student
+                                    </a>
+                                <?php endif; ?>
                                 <?php if ($hasPending): ?>
                                     <span class="summary-pill pending">
-                                        ⏳ <?php echo $a['_pending_count']; ?> pending
+                                        <?php echo $a['_pending_count']; ?> pending
+                                    </span>
+                                <?php endif; ?>
+                                <?php if ($a['_inactive_count'] > 0): ?>
+                                    <span class="summary-pill inactive">
+                                        <?php echo $a['_inactive_count']; ?> inactive / expired
+                                    </span>
+                                <?php endif; ?>
+                                <?php if ($a['_overdue_count'] > 0): ?>
+                                    <span class="summary-pill inactive">
+                                        <?php echo $a['_overdue_count']; ?> overdue
                                     </span>
                                 <?php endif; ?>
                                 <?php if ($a['_done_count'] > 0): ?>
@@ -299,9 +405,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
                             <div class="periods-list">
                                 <?php foreach ($a['_periods'] as $p):
                                     $isDone = ($p['status'] === 'done');
-                                    $isExpired = !$isDone && isSupervisionPeriodExpired($p['expected_end_date'] ?? null);
+                                    $isInactive = ($p['status'] === 'inactive');
+                                    $isExpired = !$isDone && ($isInactive || isSupervisionPeriodExpired($p['expected_end_date'] ?? null));
+                                    $hasStarted = hasSupervisionPeriodStarted($p['start_date'] ?? null);
+                                    $isNotStarted = !$isDone && !$hasStarted;
                                 ?>
-                                    <div class="period-item <?php echo $isDone ? 'period-done' : 'period-pending'; ?>">
+                                    <div class="period-item <?php echo $isDone ? 'period-done' : ($isExpired ? 'period-inactive' : 'period-pending'); ?>">
                                         <div class="period-info">
                                             <div class="period-title-row">
                                                 <span class="period-num"><?php echo (int)$p['period_number']; ?></span>
@@ -309,7 +418,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                                     <?php echo htmlspecialchars($p['period_label']); ?>
                                                 </span>
                                                 <span class="period-badge <?php echo $isDone ? 'badge-done' : ($isExpired ? 'badge-expired' : 'badge-pending'); ?>">
-                                                    <?php echo $isDone ? 'Done' : ($isExpired ? 'Expired — unconfirmed' : 'Pending'); ?>
+                                                    <?php echo $isDone ? 'Done' : ($isInactive ? 'Inactive — admin extension required' : ($isExpired ? 'Expired — admin extension required' : ($isNotStarted ? 'Scheduled' : 'Pending'))); ?>
                                                 </span>
                                             </div>
                                             <div class="period-dates">
@@ -332,8 +441,13 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
                                         <?php if (!$isDone && $isExpired): ?>
                                             <div class="period-action">
-                                                <span class="btn btn-secondary btn-sm" aria-disabled="true" title="The confirmation period has ended">
-                                                    Period ended
+                                                <span class="btn btn-secondary btn-sm" aria-disabled="true" title="Only an administrator can extend this period">
+                                                    <?php echo $isInactive ? 'Inactive — contact admin' : 'Period ended — contact admin'; ?>
+                                                </span>
+                                        <?php elseif (!$isDone && $isNotStarted): ?>
+                                            <div class="period-action">
+                                                <span class="btn btn-secondary btn-sm" aria-disabled="true" title="Confirmation is available on or after the scheduled start date">
+                                                    Scheduled — starts <?php echo formatDate($p['start_date'], 'd M Y'); ?>
                                                 </span>
                                             </div>
                                         <?php elseif (!$isDone): ?>
@@ -466,6 +580,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         border-left: 4px solid var(--border-color);
     }
     .student-card.has-pending { border-left-color: #E4B75B; }
+    .student-card.has-inactive { border-left-color: #D08770; }
     .student-card.all-done    { border-left-color: #7FB69E; }
 
     .student-card-header {
@@ -498,6 +613,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         font-size: 12px; font-weight: 700;
     }
     .summary-pill.pending { background: #FDF7EB; color: #8A6D2A; }
+    .summary-pill.inactive { background: #FCEDEC; color: #9B3D34; }
     .summary-pill.done    { background: #EDF7F3; color: #2D6B56; }
 
     /* Card meta strip */
@@ -526,6 +642,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         border-left: 3px solid #E4B75B;
     }
     .period-item.period-pending { border-left-color: #E4B75B; }
+    .period-item.period-inactive { border-left-color: #D08770; background: #FDF3F1; }
     .period-item.period-done    { border-left-color: #7FB69E; background: #F6FBF9; }
 
     .period-info { flex: 1; min-width: 0; }

@@ -13,6 +13,15 @@ $logoUrl = function_exists('getSiteLogoUrl')
 
 $currentPage = basename($_SERVER['PHP_SELF']);
 $currentDir  = basename(dirname($_SERVER['PHP_SELF']));
+$facultySupervisor = null;
+if (isFacultyAdmin() && ($_SESSION['role'] ?? '') === 'admin') {
+    $facultySupervisor = dbFetchOne(
+        "SELECT supervisor_id
+         FROM university_supervisors
+         WHERE user_id = ? AND faculty_id = ? AND status = 'active'",
+        [(int)$_SESSION['user_id'], (int)getFacultyScope()]
+    );
+}
 
 $unreadCount = 0;
 if (isLoggedIn()) {
@@ -38,11 +47,11 @@ if (isLoggedIn()) {
         }
 
     } elseif ($_SESSION['role'] === 'employer') {
-        $employer = dbFetchOne(
+        $navbarEmployer = dbFetchOne(
             "SELECT contact_name FROM employers WHERE user_id = ?",
             [$_SESSION['user_id']]
         );
-        $displayName = $employer['contact_name'] ?? 'Employer';
+        $displayName = $navbarEmployer['contact_name'] ?? 'Employer';
 
     } elseif ($_SESSION['role'] === 'admin') {
         // Fetch full_name + email + profile_photo from users.
@@ -177,6 +186,7 @@ function navIcon($name) {
         'user'      => '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
         'file'      => '<path d="M8 3h6l5 5v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5"/>',
         'star'      => '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>',
+        'help'      => '<circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.3 1.8c-1.1 1.1-1.9 1.3-1.9 3"/><path d="M12 17h.01"/>',
         'bookopen'  => '<path d="M12 6c-2-1.3-5-2-8-2v14c3 0 6 .7 8 2 2-1.3 5-2 8-2V4c-3 0-6 .7-8 2Z"/><path d="M12 6v14"/>',
         'key'       => '<circle cx="8" cy="15" r="4"/><path d="M10.5 12.5 20 3"/><path d="M17 6l3 3"/><path d="M14 9l2.5 2.5"/>',
         'logout'    => '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
@@ -184,6 +194,52 @@ function navIcon($name) {
     $path = $paths[$name] ?? '';
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' . $path . '</svg>';
 }
+
+$usersGroupIsCurrent = $currentDir === 'users'
+    || $currentDir === 'students'
+    || ($currentDir === 'employers' && $currentPage === 'list_employers.php')
+    || ($currentDir === 'supervisor' && ($currentPage === 'dashboard.php' || $currentPage === 'my_students.php'))
+    || ($currentDir === 'supervisors' && in_array($currentPage, [
+        'list_supervisors.php',
+        'add_supervisor.php',
+        'bulk_upload.php',
+    ], true));
+$currentEvaluationFormType = '';
+if ($currentPage === 'form_templates.php') {
+    $currentEvaluationFormType = 'presentation';
+    $requestedEvaluationFormType = $_GET['form_type'] ?? $_POST['form_type'] ?? null;
+    if (is_string($requestedEvaluationFormType)
+        && in_array($requestedEvaluationFormType, ['employer', 'university_supervisor', 'presentation'], true)) {
+        $currentEvaluationFormType = $requestedEvaluationFormType;
+    }
+}
+$actionsGroupIsCurrent = in_array($currentPage, [
+    'logbook_template.php',
+    'list_applications.php',
+    'marks.php',
+    'presentation_scoresheet.php',
+    'form_templates.php',
+    'start_pending.php',
+    'schedule_period.php',
+    'attendance.php',
+    'attendance_student.php',
+    'communications.php',
+    'list_assignments.php',
+    'assign_supervisor.php',
+    'view_assignment.php',
+    'auto_assign_supervisors.php',
+    'extend_period.php',
+    'participant_access.php',
+    'list_faculties.php',
+    'add_faculty.php',
+    'edit_faculty.php',
+    'add_employer.php',
+], true);
+$internshipsGroupIsCurrent = $currentDir === 'internships'
+    || $currentDir === 'opportunities';
+$presentationsGroupIsCurrent = in_array($currentPage, [
+    'presentation_marks.php',
+], true);
 ?>
 
 <nav class="navbar" role="navigation" aria-label="Main navigation">
@@ -208,8 +264,10 @@ function navIcon($name) {
         </div>
         
         <!-- Center: Navigation Links -->
-        <ul class="navbar-nav" id="navbarNav">
+        <ul class="navbar-nav<?php echo isAdmin() ? ' admin-sidebar-nav' : ''; ?>" id="navbarNav"
+            <?php echo isAdmin() ? 'aria-label="Admin menu"' : ''; ?>>
             <?php if (isLoggedIn()): ?>
+                <?php if (!isAdmin()): ?>
                 <li class="nav-item">
                     <a href="<?php echo BASE_URL; ?>/<?php echo $_SESSION['role']; ?>/dashboard.php" 
                        class="nav-link <?php echo ($currentDir === $_SESSION['role'] && $currentPage === 'dashboard.php') ? 'active' : ''; ?>">
@@ -217,166 +275,181 @@ function navIcon($name) {
                         Dashboard
                     </a>
                 </li>
+                <?php endif; ?>
                 
                 <?php if (isAdmin()): ?>
-                    <li class="nav-item dropdown">
-                        <a href="#" class="nav-link dropdown-toggle" data-dropdown="adminMenu">
+                    <li class="admin-nav-single" data-admin-nav-single>
+                        <a href="<?php echo BASE_URL; ?>/admin/dashboard.php"
+                           class="nav-link <?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>"
+                           <?php echo $currentPage === 'dashboard.php' ? 'aria-current="page"' : ''; ?>>
+                            <span class="nav-icon"><?php echo navIcon('dashboard'); ?></span>
+                            Dashboard
+                        </a>
+                    </li>
+
+                    <li class="admin-menu-search">
+                        <label class="sr-only" for="adminMenuSearch">Search menu</label>
+                        <input type="search" id="adminMenuSearch" placeholder="Search menu" autocomplete="off">
+                        <span class="sr-only" id="adminMenuSearchStatus" aria-live="polite"></span>
+                    </li>
+                    <li class="admin-menu-no-results" id="adminMenuNoResults" hidden>No menu items match your search.</li>
+
+                    <li class="nav-item admin-nav-group" data-admin-nav-group data-group-key="users">
+                        <button class="nav-link admin-nav-heading" type="button" aria-controls="adminNavUsers"
+                                aria-expanded="<?php echo $usersGroupIsCurrent ? 'true' : 'false'; ?>">
                             <span class="nav-icon"><?php echo navIcon('users'); ?></span>
-                            Users
-                            <span class="dropdown-arrow">▼</span>
-                        </a>
-                        <ul class="dropdown-menu" id="adminMenu">
-                            <li><a href="<?php echo BASE_URL; ?>/admin/users/list_users.php"><?php echo isMainAdmin() ? 'All Users' : 'Faculty Users'; ?></a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/users/add_user.php">Add User</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/students/list_students.php">Students</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/students/bulk_upload.php">Bulk Upload Students</a></li>
+                            <span class="admin-nav-heading-label">Users</span>
+                            <span class="admin-nav-arrow" aria-hidden="true"></span>
+                        </button>
+                        <ul class="admin-nav-links" id="adminNavUsers" <?php echo $usersGroupIsCurrent ? '' : 'hidden'; ?>>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/users/list_users.php" class="nav-link <?php echo $currentDir === 'users' && $currentPage === 'list_users.php' ? 'active' : ''; ?>" <?php echo $currentDir === 'users' && $currentPage === 'list_users.php' ? 'aria-current="page"' : ''; ?>><?php echo isMainAdmin() ? 'All Users' : 'Faculty Users'; ?></a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/users/add_user.php" class="nav-link <?php echo $currentPage === 'add_user.php' && $currentDir === 'users' ? 'active' : ''; ?>" <?php echo $currentPage === 'add_user.php' && $currentDir === 'users' ? 'aria-current="page"' : ''; ?>>Add User</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/students/list_students.php" class="nav-link <?php echo $currentPage === 'list_students.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_students.php' ? 'aria-current="page"' : ''; ?>>Students</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/students/bulk_upload.php" class="nav-link <?php echo $currentPage === 'bulk_upload.php' && $currentDir === 'students' ? 'active' : ''; ?>" <?php echo $currentPage === 'bulk_upload.php' && $currentDir === 'students' ? 'aria-current="page"' : ''; ?>>Bulk Upload Students</a></li>
+                            <?php if ($facultySupervisor): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/supervisor/my_students.php" class="nav-link <?php echo $currentDir === 'supervisor' && $currentPage === 'my_students.php' ? 'active' : ''; ?>" <?php echo $currentDir === 'supervisor' && $currentPage === 'my_students.php' ? 'aria-current="page"' : ''; ?>>My Supervised Students</a></li>
+                            <?php endif; ?>
                             <?php if (($_SESSION['role'] ?? '') === 'supervisor'): ?>
-                            <li><a href="<?php echo BASE_URL; ?>/supervisor/dashboard.php">My Supervision Work</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/supervisor/dashboard.php" class="nav-link <?php echo $currentDir === 'supervisor' && $currentPage === 'dashboard.php' ? 'active' : ''; ?>" <?php echo $currentDir === 'supervisor' && $currentPage === 'dashboard.php' ? 'aria-current="page"' : ''; ?>>My Supervision Work</a></li>
                             <?php endif; ?>
                             <?php if (isMainAdmin()): ?>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php">Employers</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/supervisors/list_supervisors.php">University Supervisors</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/supervisors/add_supervisor.php">Add Supervisor</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/supervisors/bulk_upload.php">Bulk Upload Supervisors</a></li>
-                            <?php endif; ?>
-                        </ul>
-                    </li>
-                    
-                    <?php
-                    $actionPages = [
-                        'logbook_template.php',
-                        'start_pending.php',
-                        'schedule_period.php',
-                        'communications.php',
-                        'auto_assign_supervisors.php',
-                        'extend_period.php',
-                        'participant_access.php',
-                        'list_faculties.php',
-                        'add_faculty.php',
-                        'edit_faculty.php',
-                        'add_employer.php',
-                    ];
-                    $actionsActive = in_array($currentPage, $actionPages, true);
-                    ?>
-                    <li class="nav-item dropdown">
-                        <a href="#" class="nav-link dropdown-toggle <?php echo $actionsActive ? 'active' : ''; ?>"
-                           data-dropdown="actionsMenu">
-                            <span class="nav-icon"><?php echo navIcon('edit'); ?></span>
-                            Actions
-                            <span class="dropdown-arrow">▼</span>
-                        </a>
-                        <ul class="dropdown-menu" id="actionsMenu">
-                            <?php if (isMainAdmin()): ?>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/faculties/list_faculties.php">Faculties</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/employers/add_employer.php?partner=1">Add Partner Company</a></li>
-                            <?php endif; ?>
-                            <?php if (isFacultyAdmin()): ?>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/logbook_template.php">Faculty Logbook Format</a></li>
-                            <?php endif; ?>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/internships/schedule_period.php">Schedule Internship Period</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/internships/start_pending.php">Start Internship</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/communications.php">Communications</a></li>
-                            <?php if (isMainAdmin()): ?>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/supervisors/auto_assign_supervisors.php">Assign Supervisors Automatically</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/supervisors/extend_period.php">Extend Supervision Period</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/participant_access.php">Post-Internship Access</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/employers/list_employers.php" class="nav-link <?php echo $currentPage === 'list_employers.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_employers.php' ? 'aria-current="page"' : ''; ?>>Employers</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/supervisors/list_supervisors.php" class="nav-link <?php echo $currentPage === 'list_supervisors.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_supervisors.php' ? 'aria-current="page"' : ''; ?>>Lecturers</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/supervisors/add_supervisor.php" class="nav-link <?php echo $currentPage === 'add_supervisor.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'add_supervisor.php' ? 'aria-current="page"' : ''; ?>>Add Lecturer</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/supervisors/bulk_upload.php" class="nav-link <?php echo $currentPage === 'bulk_upload.php' && $currentDir === 'supervisors' ? 'active' : ''; ?>" <?php echo $currentPage === 'bulk_upload.php' && $currentDir === 'supervisors' ? 'aria-current="page"' : ''; ?>>Bulk Upload Lecturers</a></li>
                             <?php endif; ?>
                         </ul>
                     </li>
 
-                    <li class="nav-item dropdown">
-                        <a href="#" class="nav-link dropdown-toggle" data-dropdown="internshipMenu">
+                    <li class="nav-item admin-nav-group" data-admin-nav-group data-group-key="actions">
+                        <button class="nav-link admin-nav-heading" type="button" aria-controls="adminNavActions"
+                                aria-expanded="<?php echo $actionsGroupIsCurrent ? 'true' : 'false'; ?>">
+                            <span class="nav-icon"><?php echo navIcon('calendar'); ?></span>
+                            <span class="admin-nav-heading-label">Actions</span>
+                            <span class="admin-nav-arrow" aria-hidden="true"></span>
+                        </button>
+                        <ul class="admin-nav-links" id="adminNavActions" <?php echo $actionsGroupIsCurrent ? '' : 'hidden'; ?>>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/applications/list_applications.php?status=submitted" class="nav-link <?php echo $currentDir === 'applications' && $currentPage === 'list_applications.php' ? 'active' : ''; ?>" <?php echo $currentDir === 'applications' && $currentPage === 'list_applications.php' ? 'aria-current="page"' : ''; ?>>View Student Applications</a></li>
+                            <?php if (isMainAdmin() || isFacultyAdmin()): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/supervisors/list_assignments.php" class="nav-link <?php echo $currentPage === 'list_assignments.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_assignments.php' ? 'aria-current="page"' : ''; ?>>Manage Lecturer Assignments</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/supervisors/auto_assign_supervisors.php" class="nav-link <?php echo $currentPage === 'auto_assign_supervisors.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'auto_assign_supervisors.php' ? 'aria-current="page"' : ''; ?>>Assign Lecturers Automatically</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/supervisors/extend_period.php" class="nav-link <?php echo $currentPage === 'extend_period.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'extend_period.php' ? 'aria-current="page"' : ''; ?>>Set Supervision Period</a></li>
+                            <?php endif; ?>
+                            <?php if (isMainAdmin()): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/faculties/list_faculties.php" class="nav-link <?php echo $currentPage === 'list_faculties.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_faculties.php' ? 'aria-current="page"' : ''; ?>>Faculties</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/employers/add_employer.php?partner=1" class="nav-link <?php echo $currentPage === 'add_employer.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'add_employer.php' ? 'aria-current="page"' : ''; ?>>Add Partner Company</a></li>
+                            <?php endif; ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/logbook_template.php" class="nav-link <?php echo $currentPage === 'logbook_template.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'logbook_template.php' ? 'aria-current="page"' : ''; ?>>Faculty Logbook Format</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/presentation_scoresheet.php" class="nav-link <?php echo $currentPage === 'presentation_scoresheet.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'presentation_scoresheet.php' ? 'aria-current="page"' : ''; ?>>View Presentation Scoresheets</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/form_templates.php?form_type=employer" class="nav-link <?php echo $currentEvaluationFormType === 'employer' ? 'active' : ''; ?>" <?php echo $currentEvaluationFormType === 'employer' ? 'aria-current="page"' : ''; ?>>Edit Employer Evaluation Form</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/form_templates.php?form_type=university_supervisor" class="nav-link <?php echo $currentEvaluationFormType === 'university_supervisor' ? 'active' : ''; ?>" <?php echo $currentEvaluationFormType === 'university_supervisor' ? 'aria-current="page"' : ''; ?>>Edit University Supervisor Evaluation Form</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/form_templates.php?form_type=presentation" class="nav-link <?php echo $currentEvaluationFormType === 'presentation' ? 'active' : ''; ?>" <?php echo $currentEvaluationFormType === 'presentation' ? 'aria-current="page"' : ''; ?>>Edit Presentation Scoresheet</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/internships/schedule_period.php" class="nav-link <?php echo $currentPage === 'schedule_period.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'schedule_period.php' ? 'aria-current="page"' : ''; ?>>Schedule &amp; Attendance Settings</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/attendance.php" class="nav-link <?php echo $currentPage === 'attendance.php' && $currentDir === 'admin' ? 'active' : ''; ?>" <?php echo $currentPage === 'attendance.php' && $currentDir === 'admin' ? 'aria-current="page"' : ''; ?>>Attendance Reports</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/internships/start_pending.php" class="nav-link <?php echo $currentPage === 'start_pending.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'start_pending.php' ? 'aria-current="page"' : ''; ?>>Start Internship</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/communications.php" class="nav-link <?php echo $currentPage === 'communications.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'communications.php' ? 'aria-current="page"' : ''; ?>>Communications</a></li>
+                            <?php if (isMainAdmin()): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/participant_access.php" class="nav-link <?php echo $currentPage === 'participant_access.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'participant_access.php' ? 'aria-current="page"' : ''; ?>>Post-Internship Access</a></li>
+                            <?php endif; ?>
+                        </ul>
+                    </li>
+
+                    <li class="nav-item admin-nav-group" data-admin-nav-group data-group-key="internships">
+                        <button class="nav-link admin-nav-heading" type="button" aria-controls="adminNavInternships"
+                                aria-expanded="<?php echo $internshipsGroupIsCurrent ? 'true' : 'false'; ?>">
                             <span class="nav-icon"><?php echo navIcon('briefcase'); ?></span>
-                            Internships
-                            <span class="dropdown-arrow">▼</span>
-                        </a>
-                        <ul class="dropdown-menu" id="internshipMenu">
-                            <li><a href="<?php echo BASE_URL; ?>/admin/internships/list_internships.php">All Internships</a></li>
+                            <span class="admin-nav-heading-label">Internships</span>
+                            <span class="admin-nav-arrow" aria-hidden="true"></span>
+                        </button>
+                        <ul class="admin-nav-links" id="adminNavInternships" <?php echo $internshipsGroupIsCurrent ? '' : 'hidden'; ?>>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/internships/list_internships.php" class="nav-link <?php echo $currentPage === 'list_internships.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_internships.php' ? 'aria-current="page"' : ''; ?>>All Internships</a></li>
                             <?php if (isMainAdmin()): ?>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/opportunities/list_opportunities.php">Opportunities</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/opportunities/list_opportunities.php" class="nav-link <?php echo $currentPage === 'list_opportunities.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_opportunities.php' ? 'aria-current="page"' : ''; ?>>Opportunities</a></li>
                             <?php endif; ?>
-                        </ul>
-                    </li>
-                    
-                    <li class="nav-item dropdown">
-                        <a href="#" class="nav-link dropdown-toggle <?php echo ($currentDir === 'placements') ? 'active' : ''; ?>"
-                           data-dropdown="placementMenu">
-                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
-                            Placements
-                            <?php if ($pendingPlacementsCount > 0): ?>
-                                <span class="nav-badge"><?php echo $pendingPlacementsCount; ?></span>
-                            <?php endif; ?>
-                            <span class="dropdown-arrow">▼</span>
-                        </a>
-                        <ul class="dropdown-menu" id="placementMenu">
-                            <li>
-                                <a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php">
-                                    All Placements
-                                    <?php if ($pendingPlacementsCount > 0): ?>
-                                        <span class="badge badge-warning"><?php echo $pendingPlacementsCount; ?></span>
-                                    <?php endif; ?>
-                                </a>
-                            </li>
-                            <li>
-                                <a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php?status=pending">
-                                    Pending Review
-                                    <?php if ($pendingPlacementsCount > 0): ?>
-                                        <span class="badge badge-warning"><?php echo $pendingPlacementsCount; ?></span>
-                                    <?php endif; ?>
-                                </a>
-                            </li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php?status=approved">Approved</a></li>
-                            <li><a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php?status=rejected">Rejected</a></li>
-                        </ul>
-                    </li>
-                    
-                    <li class="nav-item dropdown">
-                        <a href="#"
-                           class="nav-link dropdown-toggle <?php echo ($currentDir === 'evaluations') ? 'active' : ''; ?>"
-                           data-dropdown="reviewMenu">
-                            <span class="nav-icon"><?php echo navIcon('edit'); ?></span>
-                            Evaluations
-                            <span class="dropdown-arrow">▼</span>
-                        </a>
-                        <ul class="dropdown-menu" id="reviewMenu">
-                            <li>
-                                <a href="<?php echo BASE_URL; ?>/admin/evaluations/university_supervisor_evaluations.php">
-                                    Lecturer Evaluations
-                                </a>
-                            </li>
-                            <li>
-                                <a href="<?php echo BASE_URL; ?>/admin/evaluations/list_evaluations.php">
-                                    Employer Evaluations
-                                </a>
-                            </li>
-                            <li>
-                                <a href="<?php echo BASE_URL; ?>/admin/evaluations/marks_register.php">
-                                    Combined Marks Register
-                                </a>
-                            </li>
                         </ul>
                     </li>
 
-                    <li class="nav-item">
+                    <li class="nav-item admin-nav-group" data-admin-nav-group data-group-key="placements">
+                        <button class="nav-link admin-nav-heading" type="button" aria-controls="adminNavPlacements"
+                                aria-expanded="<?php echo $currentDir === 'placements' ? 'true' : 'false'; ?>">
+                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
+                            <span class="admin-nav-heading-label">Placements</span>
+                            <?php if ($pendingPlacementsCount > 0): ?><span class="nav-badge"><?php echo $pendingPlacementsCount; ?></span><?php endif; ?>
+                            <span class="admin-nav-arrow" aria-hidden="true"></span>
+                        </button>
+                        <ul class="admin-nav-links" id="adminNavPlacements" <?php echo $currentDir === 'placements' ? '' : 'hidden'; ?>>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php" class="nav-link <?php echo $currentDir === 'placements' && empty($_GET['status']) ? 'active' : ''; ?>" <?php echo $currentDir === 'placements' && empty($_GET['status']) ? 'aria-current="page"' : ''; ?>>All Placements</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php?status=pending" class="nav-link <?php echo $currentDir === 'placements' && ($_GET['status'] ?? '') === 'pending' ? 'active' : ''; ?>" <?php echo $currentDir === 'placements' && ($_GET['status'] ?? '') === 'pending' ? 'aria-current="page"' : ''; ?>>Pending Review</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php?status=approved" class="nav-link <?php echo $currentDir === 'placements' && ($_GET['status'] ?? '') === 'approved' ? 'active' : ''; ?>" <?php echo $currentDir === 'placements' && ($_GET['status'] ?? '') === 'approved' ? 'aria-current="page"' : ''; ?>>Approved</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/placements/list_placements.php?status=rejected" class="nav-link <?php echo $currentDir === 'placements' && ($_GET['status'] ?? '') === 'rejected' ? 'active' : ''; ?>" <?php echo $currentDir === 'placements' && ($_GET['status'] ?? '') === 'rejected' ? 'aria-current="page"' : ''; ?>>Rejected</a></li>
+                        </ul>
+                    </li>
+
+                    <li class="nav-item admin-nav-group" data-admin-nav-group data-group-key="presentations">
+                        <button class="nav-link admin-nav-heading" type="button" aria-controls="adminNavPresentations"
+                                aria-expanded="<?php echo $presentationsGroupIsCurrent ? 'true' : 'false'; ?>">
+                            <span class="nav-icon"><?php echo navIcon('star'); ?></span>
+                            <span class="admin-nav-heading-label">Presentations</span>
+                            <span class="admin-nav-arrow" aria-hidden="true"></span>
+                        </button>
+                        <ul class="admin-nav-links" id="adminNavPresentations" <?php echo $presentationsGroupIsCurrent ? '' : 'hidden'; ?>>
+                            <?php if (isMainAdmin()): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/supervisor/presentation_marks.php" class="nav-link <?php echo $currentPage === 'presentation_marks.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'presentation_marks.php' ? 'aria-current="page"' : ''; ?>>Score Presentation</a></li>
+                            <?php endif; ?>
+                            <?php if (($_SESSION['role'] ?? '') === 'supervisor' && ($_SESSION['admin_scope'] ?? null) === 'faculty'): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/supervisor/presentation_marks.php" class="nav-link <?php echo $currentDir === 'supervisor' && $currentPage === 'presentation_marks.php' ? 'active' : ''; ?>" <?php echo $currentDir === 'supervisor' && $currentPage === 'presentation_marks.php' ? 'aria-current="page"' : ''; ?>>Presentation Scoresheet</a></li>
+                            <?php endif; ?>
+                        </ul>
+                    </li>
+
+                    <li class="nav-item admin-nav-group" data-admin-nav-group data-group-key="evaluations">
+                        <button class="nav-link admin-nav-heading" type="button" aria-controls="adminNavEvaluations"
+                                aria-expanded="<?php echo $currentDir === 'evaluations' ? 'true' : 'false'; ?>">
+                            <span class="nav-icon"><?php echo navIcon('bookopen'); ?></span>
+                            <span class="admin-nav-heading-label">Evaluations and marks</span>
+                            <span class="admin-nav-arrow" aria-hidden="true"></span>
+                        </button>
+                        <ul class="admin-nav-links" id="adminNavEvaluations" <?php echo $currentDir === 'evaluations' ? '' : 'hidden'; ?>>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/university_supervisor_evaluations.php" class="nav-link <?php echo $currentPage === 'university_supervisor_evaluations.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'university_supervisor_evaluations.php' ? 'aria-current="page"' : ''; ?>>Lecturer Evaluations</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/list_evaluations.php" class="nav-link <?php echo $currentPage === 'list_evaluations.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'list_evaluations.php' ? 'aria-current="page"' : ''; ?>>Employer Evaluations</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/marks.php" class="nav-link <?php echo $currentPage === 'marks.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'marks.php' ? 'aria-current="page"' : ''; ?>>Coursework Marks</a></li>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/admin/evaluations/marks_register.php" class="nav-link <?php echo $currentPage === 'marks_register.php' ? 'active' : ''; ?>" <?php echo $currentPage === 'marks_register.php' ? 'aria-current="page"' : ''; ?>>Combined Marks Register</a></li>
+                            <?php if (($_SESSION['role'] ?? '') === 'supervisor' && ($_SESSION['admin_scope'] ?? null) === 'faculty'): ?>
+                            <li class="admin-nav-link-item"><a href="<?php echo BASE_URL; ?>/supervisor/coursework_marks.php" class="nav-link <?php echo $currentDir === 'supervisor' && $currentPage === 'coursework_marks.php' ? 'active' : ''; ?>" <?php echo $currentDir === 'supervisor' && $currentPage === 'coursework_marks.php' ? 'aria-current="page"' : ''; ?>>Submit Coursework Marks</a></li>
+                            <?php endif; ?>
+                        </ul>
+                    </li>
+
+                    <li class="admin-nav-single" data-admin-nav-single>
                         <a href="<?php echo BASE_URL; ?>/admin/reports/list_reports.php"
-                           class="nav-link <?php echo ($currentDir === 'reports') ? 'active' : ''; ?>">
+                           class="nav-link <?php echo $currentDir === 'reports' ? 'active' : ''; ?>"
+                           <?php echo $currentPage === 'list_reports.php' ? 'aria-current="page"' : ''; ?>>
                             <span class="nav-icon"><?php echo navIcon('file'); ?></span>
                             Reports
                         </a>
                     </li>
-                    
-                    <li class="nav-item">
-                        <a href="<?php echo BASE_URL; ?>/admin/analytics.php" 
-                           class="nav-link <?php echo ($currentDir === 'admin' && $currentPage === 'analytics.php') ? 'active' : ''; ?>">
+                    <li class="admin-nav-single" data-admin-nav-single>
+                        <a href="<?php echo BASE_URL; ?>/admin/student_support.php"
+                           class="nav-link <?php echo $currentPage === 'student_support.php' ? 'active' : ''; ?>"
+                           <?php echo $currentPage === 'student_support.php' ? 'aria-current="page"' : ''; ?>>
+                            <span class="nav-icon"><?php echo navIcon('help'); ?></span>
+                            Student Support
+                        </a>
+                    </li>
+                    <li class="admin-nav-single" data-admin-nav-single>
+                        <a href="<?php echo BASE_URL; ?>/admin/analytics.php"
+                           class="nav-link <?php echo $currentPage === 'analytics.php' ? 'active' : ''; ?>"
+                           <?php echo $currentPage === 'analytics.php' ? 'aria-current="page"' : ''; ?>>
                             <span class="nav-icon"><?php echo navIcon('chart'); ?></span>
                             Analytics
                         </a>
                     </li>
-                    
+
                     <?php if (isMainAdmin()): ?>
-                    <li class="nav-item">
-                        <a href="<?php echo BASE_URL; ?>/admin/settings/site_settings.php" 
-                           class="nav-link <?php echo ($currentDir === 'settings' && $currentPage === 'site_settings.php') ? 'active' : ''; ?>">
+                    <li class="admin-nav-single admin-nav-settings" data-admin-nav-single>
+                        <a href="<?php echo BASE_URL; ?>/admin/settings/site_settings.php"
+                           class="nav-link <?php echo $currentPage === 'site_settings.php' ? 'active' : ''; ?>"
+                           <?php echo $currentPage === 'site_settings.php' ? 'aria-current="page"' : ''; ?>>
                             <span class="nav-icon"><?php echo navIcon('gear'); ?></span>
                             Settings
                         </a>
@@ -424,6 +497,22 @@ function navIcon($name) {
                            class="nav-link <?php echo ($currentPage === 'my_students.php') ? 'active' : ''; ?>">
                             <span class="nav-icon"><?php echo navIcon('graduate'); ?></span>
                             My Students
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/employer/profile.php"
+                           class="nav-link <?php echo ($currentPage === 'profile.php') ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('user'); ?></span>
+                            Company Profile
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/employer/coursework_marks.php"
+                           class="nav-link <?php echo ($currentPage === 'coursework_marks.php') ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
+                            Coursework Marks
                         </a>
                     </li>
                     
@@ -488,6 +577,30 @@ function navIcon($name) {
                             Weekly Logbook
                         </a>
                     </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/student/my_logbooks.php"
+                           class="nav-link <?php echo ($currentPage === 'my_logbooks.php' || $currentPage === 'download_weekly_logbooks.php') ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('bookopen'); ?></span>
+                            My Logbooks
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/student/my_supervisor.php"
+                           class="nav-link <?php echo $currentPage === 'my_supervisor.php' ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('user'); ?></span>
+                            My Supervisor
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/student/attendance.php"
+                           class="nav-link <?php echo $currentPage === 'attendance.php' && $currentDir === 'student' ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
+                            Attendance
+                        </a>
+                    </li>
                     
                     <li class="nav-item">
                         <a href="<?php echo BASE_URL; ?>/student/my_reports.php" 
@@ -502,6 +615,30 @@ function navIcon($name) {
                            class="nav-link <?php echo ($currentPage === 'my_evaluation.php') ? 'active' : ''; ?>">
                             <span class="nav-icon"><?php echo navIcon('star'); ?></span>
                             My Evaluation
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/student/portfolio.php"
+                           class="nav-link <?php echo ($currentPage === 'portfolio.php') ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('folder'); ?></span>
+                            Portfolio
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/student/support.php"
+                           class="nav-link <?php echo ($currentPage === 'support.php') ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('help'); ?></span>
+                            Support
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/student/results.php"
+                           class="nav-link <?php echo ($currentPage === 'results.php') ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
+                            My Results
                         </a>
                     </li>
                     
@@ -529,6 +666,39 @@ function navIcon($name) {
                             My Students
                         </a>
                     </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/supervisor/student_messages.php"
+                           class="nav-link <?php echo $currentPage === 'student_messages.php' ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('file'); ?></span>
+                            Student Messages
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/supervisor/attendance_review.php"
+                           class="nav-link <?php echo $currentPage === 'attendance_review.php' ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
+                            Attendance Review
+                        </a>
+                    </li>
+
+                    <?php if (empty($_SESSION['admin_scope'])): ?>
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/supervisor/coursework_marks.php"
+                           class="nav-link <?php echo $currentPage === 'coursework_marks.php' ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('clipboard'); ?></span>
+                            Coursework Marks
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="<?php echo BASE_URL; ?>/supervisor/presentation_marks.php"
+                           class="nav-link <?php echo $currentPage === 'presentation_marks.php' ? 'active' : ''; ?>">
+                            <span class="nav-icon"><?php echo navIcon('star'); ?></span>
+                            Presentation Marks
+                        </a>
+                    </li>
+                    <?php endif; ?>
 
                     <li class="nav-item">
                         <a href="<?php echo BASE_URL; ?>/supervisor/profile.php"
@@ -1274,16 +1444,276 @@ function navIcon($name) {
             min-width: 240px;
         }
     }
+
+    body.role-admin {
+        --sidebar-bg: #F5EBFF;
+        --sidebar-text: #334155;
+        --primary: #4338CA;
+        --on-primary: #FFFFFF;
+        --page-bg: #F4F4FB;
+        --card-bg: #FFFFFF;
+        --border: #E4E4F0;
+        --text: #1E1B4B;
+        --tint-indigo: #EEF0FF;
+        --tint-blue: #E6F3FF;
+        --tint-purple: #F5EBFF;
+        --tint-amber: #FFF1DC;
+        --primary-text: var(--text);
+        --secondary-text: var(--sidebar-text);
+        --border-color: var(--border);
+        --accent-color: var(--primary);
+        --accent-light: var(--tint-indigo);
+        --accent-dark: var(--primary);
+        --header-bg: var(--sidebar-bg);
+        --header-border: var(--border);
+        --brand-text: var(--text);
+        --nav-link: var(--sidebar-text);
+        --nav-hover: var(--primary);
+        font-size: 15px;
+    }
+
+    body.role-admin .navbar {
+        width: calc(100% - 264px);
+        height: 64px;
+        margin-left: 264px;
+        padding: 0 24px;
+        background: var(--sidebar-bg);
+        border-bottom-color: var(--border);
+        box-shadow: none;
+    }
+
+    body.role-admin .navbar-container {
+        max-width: none;
+        margin: 0;
+    }
+
+    body.role-admin .navbar-brand-text { color: var(--text); }
+    body.role-admin .navbar-nav {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 1100;
+        display: flex;
+        width: 264px;
+        height: 100vh;
+        flex: none;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 8px;
+        overflow-x: hidden;
+        overflow-y: auto;
+        padding: 24px 16px 16px;
+        background: var(--sidebar-bg);
+        border-right: 1px solid var(--border);
+        box-shadow: none;
+    }
+
+    body.role-admin .navbar-nav > li { width: 100%; flex: 0 0 auto; }
+    body.role-admin .nav-link {
+        min-height: 40px;
+        justify-content: flex-start;
+        padding: 8px 12px;
+        color: var(--sidebar-text);
+        font-size: 14px;
+        white-space: normal;
+        border-radius: 8px;
+    }
+    body.role-admin .navbar-nav .nav-link:hover { background: var(--page-bg); color: var(--primary); }
+    body.role-admin .navbar-nav .nav-link.active {
+        background: var(--primary);
+        color: var(--on-primary);
+        border-left: 3px solid var(--primary);
+        font-weight: 600;
+    }
+    body.role-admin .navbar-nav .nav-icon { width: 18px; height: 18px; }
+    body.role-admin .nav-icon svg { width: 100%; height: 100%; }
+    body.role-admin .nav-badge {
+        color: var(--text);
+        background: var(--tint-amber);
+        border: 1px solid var(--border);
+    }
+
+    body.role-admin .admin-nav-group { position: static; }
+    body.role-admin .admin-nav-heading {
+        width: 100%;
+        min-height: 40px;
+        gap: 8px;
+        padding: 8px;
+        color: var(--sidebar-text);
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        text-align: left;
+    }
+    body.role-admin .admin-nav-heading:hover,
+    body.role-admin .admin-nav-heading[aria-expanded="true"] {
+        color: var(--primary);
+        background: var(--page-bg);
+    }
+    body.role-admin .admin-nav-heading-label { flex: 1; }
+    body.role-admin .admin-nav-arrow {
+        width: 8px;
+        height: 8px;
+        flex: 0 0 8px;
+        border-right: 1.5px solid currentColor;
+        border-bottom: 1.5px solid currentColor;
+        transform: rotate(45deg);
+        transition: transform 0.15s ease;
+    }
+    body.role-admin .admin-nav-heading[aria-expanded="true"] .admin-nav-arrow {
+        transform: rotate(225deg);
+    }
+    body.role-admin .admin-nav-links {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 0;
+        padding: 4px 0 0;
+        list-style: none;
+    }
+    body.role-admin .admin-nav-links[hidden] { display: none; }
+    body.role-admin .admin-nav-link-item { list-style: none; }
+    body.role-admin .admin-nav-links .nav-link {
+        min-height: 40px;
+        padding: 8px 8px 8px 32px;
+        border-left: 3px solid transparent;
+        font-weight: 400;
+    }
+    body.role-admin .admin-nav-links .nav-link.active { border-left-color: var(--primary); }
+    body.role-admin .admin-nav-single { list-style: none; }
+    body.role-admin .admin-nav-settings {
+        margin-top: auto;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+    }
+
+    body.role-admin .admin-menu-search { padding: 8px 0; }
+    body.role-admin .admin-sidebar-nav .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+    }
+    body.role-admin .admin-menu-no-results {
+        padding: 8px 12px;
+        color: var(--sidebar-text);
+        font-size: 14px;
+    }
+    body.role-admin .admin-menu-search input {
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 12px;
+        color: var(--text);
+        background: var(--card-bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        font: inherit;
+    }
+    body.role-admin .admin-menu-search input::placeholder { color: var(--sidebar-text); opacity: 1; }
+    body.role-admin .navbar a:focus-visible,
+    body.role-admin .navbar button:focus-visible,
+    body.role-admin .admin-menu-search input:focus-visible {
+        outline: 3px solid var(--primary);
+        outline-offset: 2px;
+    }
+    body.role-admin .btn-primary,
+    body.role-admin .btn-primary:hover { color: var(--on-primary); }
+    body.role-admin .alert-warning {
+        background: var(--tint-amber);
+        border-left-color: var(--primary);
+        color: var(--text);
+    }
+    body.role-admin .badge-warning,
+    body.role-admin .nav-badge {
+        background: var(--tint-amber);
+        border-color: var(--border);
+        color: var(--text);
+    }
+    body.role-admin .badge-secondary {
+        background: var(--page-bg);
+        color: var(--text);
+    }
+    body.role-admin .sidebar-badge {
+        background: var(--tint-blue);
+        color: var(--text);
+    }
+    body.role-admin .page-wrapper :focus-visible {
+        outline: 3px solid var(--primary);
+        outline-offset: 2px;
+    }
+    body.role-admin .navbar-right { margin-left: auto; gap: 16px; }
+    body.role-admin .navbar-toggle { display: none; }
+    body.role-admin .page-wrapper { margin-left: 264px; }
+    body.role-admin .site-footer { margin-left: 264px; }
+
+    @media (max-width: 768px) {
+        body.role-admin .navbar {
+            width: 100%;
+            margin-left: 0;
+        }
+        body.role-admin .navbar-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 40px;
+            min-height: 40px;
+            color: var(--sidebar-text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+        body.role-admin .navbar-nav {
+            top: 64px;
+            bottom: 0;
+            height: auto;
+            max-height: calc(100vh - 64px);
+            visibility: hidden;
+            transform: translateX(-100%);
+            transition: transform 0.2s ease, visibility 0.2s ease;
+        }
+        body.role-admin .navbar-nav.show {
+            visibility: visible;
+            transform: translateX(0);
+        }
+        body.role-admin .page-wrapper,
+        body.role-admin .site-footer { margin-left: 0; }
+    }
+
+    @media (max-width: 480px) {
+        body.role-admin .navbar { height: 60px; }
+        body.role-admin .navbar-nav {
+            top: 60px;
+            max-height: calc(100vh - 60px);
+        }
+    }
+
 </style>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const navbarToggle = document.getElementById('navbarToggle');
     const navbarNav = document.getElementById('navbarNav');
+    const isAdminSidebar = navbarNav && navbarNav.classList.contains('admin-sidebar-nav');
     const setNavbarOpen = function(isOpen) {
-        navbarNav.classList.toggle('show', isOpen);
-        navbarToggle.setAttribute('aria-expanded', String(isOpen));
+        if (navbarNav) {
+            navbarNav.classList.toggle('show', isOpen);
+            if (isAdminSidebar) {
+                navbarNav.setAttribute('aria-hidden', String(window.innerWidth <= 768 && !isOpen));
+            }
+        }
+        if (navbarToggle) navbarToggle.setAttribute('aria-expanded', String(isOpen));
     };
+
+    if (navbarNav) setNavbarOpen(false);
     
     if (navbarToggle && navbarNav) {
         navbarToggle.addEventListener('click', function(e) {
@@ -1306,6 +1736,7 @@ document.addEventListener('DOMContentLoaded', function() {
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') {
                 setNavbarOpen(false);
+                if (isAdminSidebar && window.innerWidth <= 768) navbarToggle.focus();
             }
         });
         
@@ -1314,6 +1745,105 @@ document.addEventListener('DOMContentLoaded', function() {
                 setNavbarOpen(false);
             }
         });
+    }
+
+    if (isAdminSidebar) {
+        const storageKey = 'imsAdminSidebarGroups:v1';
+        const groupState = {};
+        const navGroups = navbarNav.querySelectorAll('[data-admin-nav-group]');
+
+        try {
+            const storedState = window.localStorage.getItem(storageKey);
+            if (storedState) {
+                const parsedState = JSON.parse(storedState);
+                if (parsedState && typeof parsedState === 'object' && !Array.isArray(parsedState)) {
+                    Object.keys(parsedState).forEach(function(key) {
+                        if (typeof parsedState[key] === 'boolean') groupState[key] = parsedState[key];
+                    });
+                }
+            }
+        } catch (error) {
+            console.warn('Could not read the saved admin menu state.', error);
+        }
+
+        const persistGroupState = function() {
+            try {
+                window.localStorage.setItem(storageKey, JSON.stringify(groupState));
+            } catch (error) {
+                console.warn('Could not save the admin menu state.', error);
+            }
+        };
+
+        const setGroupOpen = function(group, isOpen) {
+            const toggle = group.querySelector('.admin-nav-heading');
+            const links = group.querySelector('.admin-nav-links');
+            toggle.setAttribute('aria-expanded', String(isOpen));
+            links.hidden = !isOpen;
+        };
+
+        navGroups.forEach(function(group) {
+            const toggle = group.querySelector('.admin-nav-heading');
+            const groupKey = group.getAttribute('data-group-key');
+            const defaultOpen = toggle.getAttribute('aria-expanded') === 'true';
+            const initialOpen = typeof groupState[groupKey] === 'boolean'
+                ? groupState[groupKey]
+                : defaultOpen;
+            groupState[groupKey] = initialOpen;
+            setGroupOpen(group, initialOpen);
+
+            toggle.addEventListener('click', function() {
+                const isOpen = toggle.getAttribute('aria-expanded') !== 'true';
+                groupState[groupKey] = isOpen;
+                setGroupOpen(group, isOpen);
+                persistGroupState();
+            });
+        });
+
+        const menuSearch = document.getElementById('adminMenuSearch');
+        const searchStatus = document.getElementById('adminMenuSearchStatus');
+        const noSearchResults = document.getElementById('adminMenuNoResults');
+
+        const filterMenu = function() {
+            const query = menuSearch.value.trim().toLowerCase();
+            let visibleResultCount = 0;
+
+            navbarNav.querySelectorAll('[data-admin-nav-single]').forEach(function(item) {
+                const matches = !query || item.textContent.toLowerCase().indexOf(query) !== -1;
+                item.hidden = !matches;
+                if (query && matches) visibleResultCount++;
+            });
+
+            navGroups.forEach(function(group) {
+                const heading = group.querySelector('.admin-nav-heading-label');
+                const headingMatches = query && heading.textContent.toLowerCase().indexOf(query) !== -1;
+                const links = group.querySelectorAll('.admin-nav-link-item');
+                let matchingLinkCount = 0;
+
+                links.forEach(function(item) {
+                    const matches = !query || headingMatches || item.textContent.toLowerCase().indexOf(query) !== -1;
+                    item.hidden = !matches;
+                    if (query && matches) matchingLinkCount++;
+                });
+
+                const groupMatches = !query || headingMatches || matchingLinkCount > 0;
+                group.hidden = !groupMatches;
+
+                if (query) {
+                    visibleResultCount += matchingLinkCount;
+                    if (headingMatches && matchingLinkCount === 0) visibleResultCount++;
+                    setGroupOpen(group, groupMatches);
+                } else {
+                    setGroupOpen(group, groupState[group.getAttribute('data-group-key')]);
+                }
+            });
+
+            noSearchResults.hidden = !query || visibleResultCount > 0;
+            searchStatus.textContent = query
+                ? (visibleResultCount > 0 ? visibleResultCount + ' matching menu items.' : 'No matching menu items.')
+                : '';
+        };
+
+        menuSearch.addEventListener('input', filterMenu);
     }
     
     const dropdownToggles = document.querySelectorAll('.dropdown-toggle');

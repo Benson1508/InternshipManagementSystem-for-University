@@ -1,7 +1,7 @@
 <?php
 // student/my_applications.php - View and track applications
 // Shows all applications this student has submitted, with status,
-// rejection reasons, and download links for approved acceptance letters.
+// rejection reasons, and download/share actions for approved acceptance letters.
 
 $pageTitle = 'My Applications';
 $pageSubtitle = 'Track the status of every internship you have applied for';
@@ -32,6 +32,103 @@ if (!$student) {
 }
 
 $studentId = (int)$student['student_id'];
+
+if (
+    $_SERVER['REQUEST_METHOD'] === 'POST'
+    && ($_POST['action'] ?? '') === 'share_acceptance_letter'
+) {
+    if (!validateCsrf()) {
+        redirect(BASE_URL . '/student/my_applications.php');
+        exit;
+    }
+
+    $applicationId = filter_var($_POST['application_id'] ?? null, FILTER_VALIDATE_INT);
+    $recipientScope = $_POST['recipient_scope'] ?? '';
+    if (!$applicationId || !in_array($recipientScope, ['faculty', 'main'], true)) {
+        setFlash('error', 'Select a valid approved application and administrator type.');
+        redirect(BASE_URL . '/student/my_applications.php');
+        exit;
+    }
+
+    $sharedApplication = dbFetchOne(
+        "SELECT a.application_id, a.status, a.acceptance_letter_path,
+                o.title AS opportunity_title, e.company_name
+         FROM applications a
+         JOIN internship_opportunities o ON o.opportunity_id = a.opportunity_id
+         JOIN employers e ON e.employer_id = o.employer_id
+         WHERE a.application_id = ? AND a.student_id = ?",
+        [(int)$applicationId, $studentId]
+    );
+    if (!$sharedApplication || $sharedApplication['status'] !== 'approved') {
+        setFlash('error', 'Only your approved applications can be shared.');
+        redirect(BASE_URL . '/student/my_applications.php');
+        exit;
+    }
+
+    $expectedLetterPath = (int)$applicationId . '/acceptance_letter.pdf';
+    if ($sharedApplication['acceptance_letter_path'] !== $expectedLetterPath) {
+        $letterResult = generateAcceptanceLetter((int)$applicationId);
+        if (empty($letterResult['success'])) {
+            setFlash('error', 'The acceptance letter is not ready to share. Please try again or contact an administrator.');
+            redirect(BASE_URL . '/student/my_applications.php');
+            exit;
+        }
+    }
+
+    $letterFilePath = APPLICATION_UPLOAD_PATH . DIRECTORY_SEPARATOR
+        . (int)$applicationId . DIRECTORY_SEPARATOR . 'acceptance_letter.pdf';
+    if (!is_file($letterFilePath) || !is_readable($letterFilePath)) {
+        setFlash('error', 'The acceptance letter could not be found. Please contact an administrator.');
+        redirect(BASE_URL . '/student/my_applications.php');
+        exit;
+    }
+
+    if ($recipientScope === 'faculty') {
+        $recipients = dbFetchAll(
+            "SELECT user_id FROM users
+             WHERE role = 'admin' AND admin_scope = 'faculty'
+               AND faculty_id = ? AND status = 'active' AND is_deleted = 0",
+            [(int)$student['faculty_id']]
+        );
+        $recipientDescription = 'faculty administrators';
+    } else {
+        $recipients = dbFetchAll(
+            "SELECT user_id FROM users
+             WHERE role = 'admin' AND admin_scope = 'main'
+               AND status = 'active' AND is_deleted = 0"
+        );
+        $recipientDescription = 'system administrators';
+    }
+
+    if (!$recipients) {
+        setFlash('error', 'No active ' . $recipientDescription . ' are available to receive the acceptance letter.');
+        redirect(BASE_URL . '/student/my_applications.php');
+        exit;
+    }
+
+    $adminLetterUrl = BASE_URL . '/admin/view_acceptance_letter.php?id=' . (int)$applicationId;
+    $notificationMessage = $student['full_name'] . ' shared an acceptance letter for '
+        . $sharedApplication['opportunity_title'] . ' at ' . $sharedApplication['company_name'] . '.';
+    try {
+        db()->beginTransaction();
+        foreach ($recipients as $recipient) {
+            createNotification((int)$recipient['user_id'], $notificationMessage, $adminLetterUrl);
+        }
+        db()->commit();
+    } catch (Throwable $exception) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+        error_log('Acceptance letter sharing failed for application #' . (int)$applicationId . ': ' . $exception->getMessage());
+        setFlash('error', 'The acceptance letter could not be shared. Please try again.');
+        redirect(BASE_URL . '/student/my_applications.php');
+        exit;
+    }
+
+    setFlash('success', 'Acceptance letter shared with the ' . $recipientDescription . '.');
+    redirect(BASE_URL . '/student/my_applications.php');
+    exit;
+}
 
 // ============================================
 // Fetch applications
@@ -88,7 +185,7 @@ function appStatusLabel($status) {
 function appStatusIcon($status) {
     return [
         'submitted'    => '',
-        'under_review' => '⏳',
+        'under_review' => '',
         'approved'     => '',
         'rejected'     => '',
     ][$status] ?? '';
@@ -216,7 +313,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                     <strong>Congratulations! Your application was approved.</strong>
                                     <p>
                                         <?php if ($letterUrl): ?>
-                                            Download your official acceptance letter below and submit it to your university administrator.
+                                            Your official acceptance letter is ready. You can share it with your university administrator or download a copy.
                                         <?php else: ?>
                                             Your acceptance letter is being generated and will appear here shortly.
                                         <?php endif; ?>
@@ -239,6 +336,20 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                        class="btn btn-primary">
                                          Download Acceptance Letter
                                     </a>
+                                    <form method="post" class="share-letter-form">
+                                        <?php echo csrfField(); ?>
+                                        <input type="hidden" name="action" value="share_acceptance_letter">
+                                        <input type="hidden" name="application_id" value="<?php echo (int)$app['application_id']; ?>">
+                                        <label for="recipient_scope_<?php echo (int)$app['application_id']; ?>">Share with</label>
+                                        <select
+                                            id="recipient_scope_<?php echo (int)$app['application_id']; ?>"
+                                            name="recipient_scope"
+                                            required>
+                                            <option value="faculty">My faculty admin</option>
+                                            <option value="main">System admin</option>
+                                        </select>
+                                        <button type="submit" class="btn btn-secondary">Share letter</button>
+                                    </form>
                                 <?php endif; ?>
                                 <a href="<?php echo BASE_URL; ?>/student/submit_placement.php?application_id=<?php echo (int)$app['application_id']; ?>"
                                    class="btn btn-secondary">
@@ -279,7 +390,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <?php elseif ($status === 'under_review'): ?>
                         <div class="action-panel panel-review">
                             <div class="panel-content">
-                                <div class="panel-icon">⏳</div>
                                 <div class="panel-text">
                                     <strong>Your application is under review.</strong>
                                     <p>The employer is currently evaluating your submission. You'll be notified once a decision is made.</p>
@@ -617,6 +727,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
         .stat-number { font-size: 22px; }
         .app-title { font-size: 15px; }
     }
+</style>
+
+<style>
+    .share-letter-form { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .share-letter-form label { margin: 0; font-size: 13px; color: var(--secondary-text); }
+    .share-letter-form select { min-height: 38px; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--primary-text); }
 </style>
 
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>

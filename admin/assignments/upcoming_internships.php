@@ -74,6 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $cycleSchemaReady) {
     foreach (['start_date' => 'Start date', 'end_date' => 'End date'] as $field => $label) {
         if (!validateDate($values[$field])) {
             $errors[] = $label . ' must be a valid date.';
+        } elseif (!validateDateNotInPast($values[$field])) {
+            $errors[] = $label . ' cannot be in the past.';
         }
     }
 
@@ -337,11 +339,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <div class="form-row">
                     <div class="form-group">
                         <label class="form-label" for="start_date">Internship start date <span class="required">*</span></label>
-                        <input class="form-control" type="date" id="start_date" name="start_date" value="<?php echo htmlspecialchars($values['start_date']); ?>" required>
+                        <input class="form-control" type="date" id="start_date" name="start_date" min="<?php echo date('Y-m-d'); ?>" value="<?php echo htmlspecialchars($values['start_date']); ?>" required>
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="end_date">Internship end date <span class="required">*</span></label>
-                        <input class="form-control" type="date" id="end_date" name="end_date" value="<?php echo htmlspecialchars($values['end_date']); ?>" required>
+                        <input class="form-control" type="date" id="end_date" name="end_date" min="<?php echo date('Y-m-d'); ?>" value="<?php echo htmlspecialchars($values['end_date']); ?>" required>
                     </div>
                 </div>
                 <div class="form-group">

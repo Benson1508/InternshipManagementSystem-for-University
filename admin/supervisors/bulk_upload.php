@@ -2,8 +2,8 @@
 // admin/supervisors/bulk_upload.php
 // Import university supervisors from a CSV, XLSX, or DOCX file.
 
-$pageTitle = 'Bulk Upload Supervisors';
-$pageSubtitle = 'Import multiple supervisors from a document';
+$pageTitle = 'Bulk Upload Lecturers';
+$pageSubtitle = 'Import multiple lecturers from a document';
 
 define('REQUIRE_LOGIN', true);
 define('REQUIRE_MAIN_ADMIN', true);
@@ -400,7 +400,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
              STEP 1 — Upload form
              ============================================ -->
         <div class="page-intro">
-            <h1>Bulk Upload Supervisors</h1>
+            <h1>Bulk Upload Lecturers</h1>
             <p>
                 Import many university supervisors at once from a CSV, Excel, or Word document.
                 You'll see a preview of every parsed row before anything is saved.
@@ -455,7 +455,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <div class="template-download">
                     <span>Need a starting point?</span>
                     <button type="button" class="link-btn" onclick="downloadTemplate()">
-                        ⬇ Download sample CSV template
+                        Download sample CSV template
                     </button>
                 </div>
             </div>

@@ -176,7 +176,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'under_review', 'page' => 1])); ?>"
            class="tab <?php echo $status === 'under_review' ? 'active' : ''; ?>">
-            ⏳ In Review
+            In Review
             <span class="tab-count review"><?php echo $statusCounts['under_review']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'approved', 'page' => 1])); ?>"
@@ -299,7 +299,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                 <span class="status-badge <?php echo htmlspecialchars($app['status']); ?>">
                                     <?php echo [
                                         'submitted'    => ' Submitted',
-                                        'under_review' => '⏳ In Review',
+                                        'under_review' => 'In Review',
                                         'approved'     => ' Approved',
                                         'rejected'     => ' Not Successful',
                                     ][$app['status']] ?? ucfirst($app['status']); ?>

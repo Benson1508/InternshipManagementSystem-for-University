@@ -144,15 +144,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Start date is required.';
         } elseif (!validateDate($start_date)) {
             $errors[] = 'Invalid start date format.';
+        } elseif (!validateDateNotInPast($start_date)) {
+            $errors[] = 'Start date cannot be in the past.';
         }
 
         if (empty($end_date)) {
             $errors[] = 'End date is required.';
         } elseif (!validateDate($end_date)) {
             $errors[] = 'Invalid end date format.';
+        } elseif (!validateDateNotInPast($end_date)) {
+            $errors[] = 'End date cannot be in the past.';
         }
 
-        if (!empty($start_date) && !empty($end_date) && strtotime($end_date) < strtotime($start_date)) {
+        if (!empty($start_date) && !empty($end_date) && strtotime($end_date) <= strtotime($start_date)) {
             $errors[] = 'End date must be after start date.';
         }
 
@@ -489,6 +493,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         Start Date <span class="required">*</span>
                     </label>
                     <input type="date" id="start_date" name="start_date" class="form-control"
+                           min="<?php echo date('Y-m-d'); ?>"
                            value="<?php echo htmlspecialchars($sharedInternshipPeriod['start_date'] ?? ($_POST['start_date'] ?? '')); ?>"
                            <?php echo $sharedInternshipPeriod ? 'readonly' : ''; ?> required>
                 </div>
@@ -498,6 +503,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         End Date <span class="required">*</span>
                     </label>
                     <input type="date" id="end_date" name="end_date" class="form-control"
+                           min="<?php echo date('Y-m-d'); ?>"
                            value="<?php echo htmlspecialchars($sharedInternshipPeriod['end_date'] ?? ($_POST['end_date'] ?? '')); ?>"
                            <?php echo $sharedInternshipPeriod ? 'readonly' : ''; ?> required>
                 </div>

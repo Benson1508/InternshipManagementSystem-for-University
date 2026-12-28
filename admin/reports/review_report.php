@@ -495,7 +495,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         <button type="button"
                                 class="btn btn-secondary"
                                 onclick="revertReport()">
-                            ↩ Reopen for Review
+                            Reopen for Review
                         </button>
                     <?php endif; ?>
                     <a href="<?php echo BASE_URL; ?>/admin/reports/list_reports.php" class="btn btn-secondary">

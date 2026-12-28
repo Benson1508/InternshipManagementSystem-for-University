@@ -20,7 +20,14 @@ if (isLoggedIn()) {
     if (isset($_COOKIE['remember_token'])) {
         $token = $_COOKIE['remember_token'];
         dbDelete('user_tokens', 'token = ?', [$token]);
-        setcookie('remember_token', '', time() - 3600, '/', '', false, true);
+        $secureCookie = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+        setcookie('remember_token', '', [
+            'expires' => time() - 3600,
+            'path' => '/',
+            'secure' => $secureCookie,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
     }
 
     // Log the logout action

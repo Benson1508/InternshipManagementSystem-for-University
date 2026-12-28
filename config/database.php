@@ -6,11 +6,12 @@ class Database {
     private $connection;
     
     // Database configuration
-    private $host = 'localhost';
-    private $dbname = 'internship_management';
-    private $username = 'root';
-    private $password = '';
-    private $charset = 'utf8mb4';
+    private $host;
+    private $port;
+    private $dbname;
+    private $username;
+    private $password;
+    private $charset;
     
     // Connection options
     private $options = [
@@ -26,7 +27,14 @@ class Database {
      */
     private function __construct() {
         try {
-            $dsn = "mysql:host={$this->host};dbname={$this->dbname};charset={$this->charset}";
+            $this->host = defined('DB_HOST') ? DB_HOST : 'localhost';
+            $this->port = defined('DB_PORT') ? DB_PORT : 3306;
+            $this->dbname = defined('DB_NAME') ? DB_NAME : 'internship_management';
+            $this->username = defined('DB_USER') ? DB_USER : 'root';
+            $this->password = defined('DB_PASS') ? DB_PASS : '';
+            $this->charset = defined('DB_CHARSET') ? DB_CHARSET : 'utf8mb4';
+
+            $dsn = "mysql:host={$this->host};port={$this->port};dbname={$this->dbname};charset={$this->charset}";
             $this->connection = new PDO($dsn, $this->username, $this->password, $this->options);
         } catch (PDOException $e) {
             // Log error and display user-friendly message
@@ -57,6 +65,54 @@ class Database {
      */
     public function prepare($sql) {
         return $this->connection->prepare($sql);
+    }
+
+    public function fetchAll($sql, $params = []) {
+        $stmt = $this->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll();
+    }
+
+    public function fetchOne($sql, $params = []) {
+        $stmt = $this->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetch();
+    }
+
+    public function fetchValue($sql, $params = []) {
+        $stmt = $this->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchColumn();
+    }
+
+    public function insert($table, $data) {
+        $columns = array_keys($data);
+        $placeholders = array_fill(0, count($columns), '?');
+        $sql = "INSERT INTO {$table} (" . implode(', ', $columns) . ")
+                VALUES (" . implode(', ', $placeholders) . ")";
+        $stmt = $this->prepare($sql);
+        $stmt->execute(array_values($data));
+        return (int)$this->lastInsertId();
+    }
+
+    public function update($table, $data, $where, $whereParams = []) {
+        $set = [];
+        $params = [];
+        foreach ($data as $column => $value) {
+            $set[] = "{$column} = ?";
+            $params[] = $value;
+        }
+        foreach ($whereParams as $param) {
+            $params[] = $param;
+        }
+        $sql = "UPDATE {$table} SET " . implode(', ', $set) . " WHERE {$where}";
+        $stmt = $this->prepare($sql);
+        return $stmt->execute($params);
+    }
+
+    public function delete($table, $where, $params = []) {
+        $stmt = $this->prepare("DELETE FROM {$table} WHERE {$where}");
+        return $stmt->execute($params);
     }
     
     /**

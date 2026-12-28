@@ -107,7 +107,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <div class="banner-icon">
             <?php
             $icons = [
-                'pending'  => '⏳',
+                'pending'  => '',
                 'approved' => '',
                 'rejected' => '',
             ];
@@ -196,10 +196,12 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     <span class="detail-value"><?php echo htmlspecialchars($placement['company_address']); ?></span>
                 </div>
                 <?php endif; ?>
-                <div class="detail-row">
-                    <span class="detail-label">Supervisor</span>
-                    <span class="detail-value"><?php echo htmlspecialchars($placement['supervisor_name']); ?></span>
-                </div>
+                <?php if (!empty($placement['supervisor_name'])): ?>
+                    <div class="detail-row">
+                        <span class="detail-label">Supervisor</span>
+                        <span class="detail-value"><?php echo htmlspecialchars($placement['supervisor_name']); ?></span>
+                    </div>
+                <?php endif; ?>
                 <?php if (!empty($placement['supervisor_email'])): ?>
                 <div class="detail-row">
                     <span class="detail-label">Supervisor Email</span>
@@ -225,26 +227,33 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                 <h3 class="card-title"> Placement Period</h3>
             </div>
             <div class="card-body">
-                <div class="detail-row">
-                    <span class="detail-label">Start Date</span>
-                    <span class="detail-value"><?php echo formatDate($placement['start_date'], 'd M Y'); ?></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label">End Date</span>
-                    <span class="detail-value"><?php echo formatDate($placement['end_date'], 'd M Y'); ?></span>
-                </div>
+                <?php if (!empty($placement['start_date']) && !empty($placement['end_date'])): ?>
+                    <div class="detail-row">
+                        <span class="detail-label">Start Date</span>
+                        <span class="detail-value"><?php echo formatDate($placement['start_date'], 'd M Y'); ?></span>
+                    </div>
+                    <div class="detail-row">
+                        <span class="detail-label">End Date</span>
+                        <span class="detail-value"><?php echo formatDate($placement['end_date'], 'd M Y'); ?></span>
+                    </div>
+                    <?php
+                    $start = strtotime($placement['start_date']);
+                    $end   = strtotime($placement['end_date']);
+                    $weeks = $start && $end ? round(($end - $start) / (7 * 24 * 60 * 60), 1) : 0;
+                    ?>
+                    <div class="detail-row">
+                        <span class="detail-label">Duration</span>
+                        <span class="detail-value"><?php echo $weeks; ?> weeks</span>
+                    </div>
+                <?php else: ?>
+                    <div class="detail-row">
+                        <span class="detail-label">Period</span>
+                        <span class="detail-value">Awaiting admin schedule</span>
+                    </div>
+                <?php endif; ?>
                 <div class="detail-row">
                     <span class="detail-label">Academic Year</span>
-                    <span class="detail-value"><?php echo htmlspecialchars($placement['academic_year']); ?></span>
-                </div>
-                <?php
-                $start = strtotime($placement['start_date']);
-                $end   = strtotime($placement['end_date']);
-                $weeks = $start && $end ? round(($end - $start) / (7 * 24 * 60 * 60), 1) : 0;
-                ?>
-                <div class="detail-row">
-                    <span class="detail-label">Duration</span>
-                    <span class="detail-value"><?php echo $weeks; ?> weeks</span>
+                    <span class="detail-value"><?php echo !empty($placement['academic_year']) ? htmlspecialchars($placement['academic_year']) : 'Pending schedule'; ?></span>
                 </div>
             </div>
         </div>

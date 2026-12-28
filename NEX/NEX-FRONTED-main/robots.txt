@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /config/
+Disallow: /api/
+Disallow: /includes/
+Sitemap: http://localhost/IMS/NEX/NEX-FRONTED-main/sitemap.xml

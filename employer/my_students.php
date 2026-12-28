@@ -110,7 +110,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'pending', 'page' => 1])); ?>" 
            class="tab <?php echo $status === 'pending' ? 'active' : ''; ?>">
-            ⏳ Pending
+            Pending
             <span class="tab-count pending"><?php echo $statusCounts['pending']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'in_progress', 'page' => 1])); ?>" 
@@ -239,7 +239,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                                         <span class="status-badge <?php echo $student['latest_evaluation_status']; ?>">
                                             <?php echo ucfirst($student['latest_evaluation_status']); ?>
                                         </span>
-                                        <div class="evaluation-count">⭐ <?php echo $student['evaluation_count']; ?> evaluations</div>
+                                        <div class="evaluation-count"><?php echo $student['evaluation_count']; ?> evaluations</div>
                                     </div>
                                 <?php else: ?>
                                     <span class="text-muted">Not evaluated</span>

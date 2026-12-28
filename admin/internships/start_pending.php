@@ -17,6 +17,9 @@ require_once dirname(__DIR__, 2) . '/includes/internship_periods.php';
 $schemaReady = internshipPeriodScheduleTableExists();
 $startSchemaReady = $schemaReady && internshipPeriodStartColumnsExist();
 $currentPeriod = $schemaReady ? getCurrentInternshipPeriod() : null;
+$today = date('Y-m-d');
+$startDateIsValid = $currentPeriod && validateDate($currentPeriod['start_date']);
+$startDateReached = $startDateIsValid && $currentPeriod['start_date'] <= $today;
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -33,6 +36,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Schedule the shared internship period before starting it.';
     } elseif (!empty($currentPeriod['started_at'])) {
         $errors[] = 'The shared internship period has already been started.';
+    } elseif (!$startDateIsValid) {
+        $errors[] = 'The scheduled internship start date is invalid. Update the schedule before starting the period.';
+    } elseif (!$startDateReached) {
+        $errors[] = 'The shared internship period cannot be started before its scheduled start date of ' .
+            formatDate($currentPeriod['start_date'], 'd M Y') . '.';
     }
 
     if (!$errors) {
@@ -54,6 +62,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if (!empty($lockedPeriod['started_at'])) {
                 throw new RuntimeException('The shared internship period has already been started.');
+            }
+            if (!validateDate($lockedPeriod['start_date'])) {
+                throw new RuntimeException('The scheduled internship start date is invalid. Update the schedule before starting the period.');
+            }
+            if ($lockedPeriod['start_date'] > date('Y-m-d')) {
+                throw new RuntimeException(
+                    'The shared internship period cannot be started before its scheduled start date of ' .
+                    formatDate($lockedPeriod['start_date'], 'd M Y') . '.'
+                );
             }
 
             $startedAt = date('Y-m-d H:i:s');
@@ -147,9 +164,19 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                     The shared countdown is active for all students. Started
                     <?php echo htmlspecialchars(formatDate($currentPeriod['started_at'], 'd M Y H:i')); ?>.
                 </p>
+            <?php elseif (!$startDateIsValid): ?>
+                <p class="start-period-status">
+                    The scheduled internship start date is invalid. Update the schedule before starting the period.
+                </p>
+            <?php elseif (!$startDateReached): ?>
+                <p class="start-period-status">
+                    This period is scheduled to begin on
+                    <strong><?php echo htmlspecialchars(formatDate($currentPeriod['start_date'], 'd M Y')); ?></strong>.
+                    The system will start it automatically on that date.
+                </p>
             <?php else: ?>
                 <p class="start-period-status">
-                    Starting this period makes the scheduled countdown visible on every student and supervisor dashboard. No placement records are required.
+                    The shared countdown starts automatically on the scheduled date. You can also start it manually now if needed. No placement records are required.
                 </p>
                 <form method="POST" action="<?php echo BASE_URL; ?>/admin/internships/start_pending.php"
                       onsubmit="return confirm('Start the shared internship countdown for all students?');">

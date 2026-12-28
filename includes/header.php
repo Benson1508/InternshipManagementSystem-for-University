@@ -44,6 +44,10 @@ if (isset($_SESSION['role'])) {
             $accentColor = '#C4884B';
             $roleClass = 'role-student';
             break;
+        case 'supervisor':
+            $accentColor = '#6B7FA8';
+            $roleClass = 'role-supervisor';
+            break;
     }
 }
 
@@ -128,7 +132,7 @@ if (isLoggedIn()) {
             --accent-light: #F3E7D5;
             --accent-dark: #A66A35;
         }
-        
+
         /* ==========================================
            RESET & BASE STYLES
            ========================================== */
@@ -165,6 +169,44 @@ if (isLoggedIn()) {
             padding: 24px 32px 40px;
             min-width: 0;
             overflow-x: auto;
+        }
+
+        .role-dashboard .stat-card,
+        .employer-dashboard .stat-card,
+        .student-dashboard .stat-card,
+        .supervisor-dashboard .stat-card,
+        .dash .stat-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .role-dashboard .dashboard-row,
+        .employer-dashboard .dashboard-row,
+        .student-dashboard .dashboard-row,
+        .supervisor-dashboard .dashboard-row,
+        .dash .dashboard-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .role-dashboard .dashboard-col,
+        .employer-dashboard .dashboard-col,
+        .student-dashboard .dashboard-col,
+        .supervisor-dashboard .dashboard-col,
+        .dash .dashboard-col {
+            min-width: 0;
+        }
+
+        .role-dashboard .dashboard-col.full-width,
+        .employer-dashboard .dashboard-col.full-width,
+        .student-dashboard .dashboard-col.full-width,
+        .supervisor-dashboard .dashboard-col.full-width,
+        .dash .dashboard-col.full-width {
+            grid-column: 1 / -1;
         }
         
         /* ==========================================
@@ -634,8 +676,11 @@ if (isLoggedIn()) {
             }
         }
     </style>
+    <?php if (isset($extraHeadHtml) && is_string($extraHeadHtml)): ?>
+        <?php echo $extraHeadHtml; ?>
+    <?php endif; ?>
 </head>
-<body class="<?php echo htmlspecialchars($roleClass); ?>">
+<body class="<?php echo htmlspecialchars($roleClass . (isLoggedIn() ? ' role-admin' : '')); ?>">
 
 <!-- ============================================ -->
 <!-- TOP NAVIGATION - single source of truth, see navbar.php -->

@@ -82,10 +82,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($values['start_date'] === '' || !validateDate($values['start_date'])) {
             $errors[] = 'Valid start date is required.';
+        } elseif (!validateDateNotInPast($values['start_date'])) {
+            $errors[] = 'Start date cannot be in the past.';
         }
 
         if ($values['end_date'] === '' || !validateDate($values['end_date'])) {
             $errors[] = 'Valid end date is required.';
+        } elseif (!validateDateNotInPast($values['end_date'])) {
+            $errors[] = 'End date cannot be in the past.';
         }
 
         if (!empty($values['start_date']) && !empty($values['end_date'])
@@ -260,6 +264,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         Start Date <span class="required">*</span>
                     </label>
                     <input type="date" id="start_date" name="start_date" class="form-control"
+                           min="<?php echo date('Y-m-d'); ?>"
                            value="<?php echo htmlspecialchars($values['start_date']); ?>" required>
                 </div>
 
@@ -268,6 +273,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                         End Date <span class="required">*</span>
                     </label>
                     <input type="date" id="end_date" name="end_date" class="form-control"
+                           min="<?php echo date('Y-m-d'); ?>"
                            value="<?php echo htmlspecialchars($values['end_date']); ?>" required>
                 </div>
             </div>

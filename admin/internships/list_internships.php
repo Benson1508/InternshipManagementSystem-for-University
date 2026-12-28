@@ -223,7 +223,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'pending', 'page' => 1])); ?>"
            class="tab <?php echo $status === 'pending' ? 'active' : ''; ?>">
-            ⏳ Pending
+            Pending
             <span class="tab-count pending"><?php echo $statusCounts['pending']; ?></span>
         </a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['status' => 'in_progress', 'page' => 1])); ?>"
@@ -401,7 +401,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                     </div>
                                     <?php if ($internship['evaluation_count'] > 0): ?>
                                         <div class="evaluation-count">
-                                            ⭐ <?php echo (int)$internship['evaluation_count']; ?> evaluations
+                                            <?php echo (int)$internship['evaluation_count']; ?> evaluations
                                         </div>
                                     <?php endif; ?>
                                 </div>
@@ -419,7 +419,6 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                     <?php if ($internship['status'] === 'pending'): ?>
                                         <a href="<?php echo BASE_URL; ?>/admin/internships/update_status.php?id=<?php echo (int)$internship['internship_id']; ?>&status=in_progress"
                                            class="btn btn-sm btn-success" title="Start">
-                                            ▶
                                         </a>
                                     <?php endif; ?>
                                     <?php if ($internship['status'] === 'in_progress'): ?>

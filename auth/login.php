@@ -138,7 +138,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'created_at' => date('Y-m-d H:i:s')
                             ]);
 
-                            setcookie('remember_token', $token, time() + 2592000, '/', '', false, true);
+                            $secureCookie = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+                            setcookie('remember_token', $token, [
+                                'expires' => time() + 2592000,
+                                'path' => '/',
+                                'secure' => $secureCookie,
+                                'httponly' => true,
+                                'samesite' => 'Lax',
+                            ]);
                         }
 
                         $redirect = isset($_SESSION['redirect_after_login'])

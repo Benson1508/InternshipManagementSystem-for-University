@@ -2,16 +2,47 @@
 // config/config.php - Site-wide configuration and constants
 
 // ============================================
-// ERROR REPORTING (Development Only)
+// ENVIRONMENT
 // ============================================
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
+$environment = [];
+$environmentFile = dirname(__DIR__) . '/.env';
+if (is_readable($environmentFile)) {
+    $parsedEnvironment = @parse_ini_file($environmentFile, false, INI_SCANNER_RAW);
+    if (is_array($parsedEnvironment)) {
+        $environment = $parsedEnvironment;
+    }
+}
+$environmentValue = function ($name, $fallback = '') use ($environment) {
+    $value = getenv($name);
+    if ($value === false || $value === '') {
+        $value = $environment[$name] ?? $fallback;
+    }
+    return $value;
+};
+
+$appEnvironment = strtolower(trim((string)$environmentValue('APP_ENV', 'development')));
+$appDebug = filter_var($environmentValue('APP_DEBUG', 'true'), FILTER_VALIDATE_BOOLEAN);
+
+// ============================================
+// ERROR REPORTING
+// ============================================
+if ($appDebug) {
+    error_reporting(E_ALL);
+    ini_set('display_errors', 1);
+    ini_set('display_startup_errors', 1);
+} else {
+    error_reporting(E_ALL & ~E_DEPRECATED & ~E_STRICT);
+    ini_set('display_errors', 0);
+    ini_set('display_startup_errors', 0);
+}
 
 // ============================================
 // SESSION CONFIGURATION
 // ============================================
 ini_set('session.cookie_httponly', 1);
 ini_set('session.use_strict_mode', 1);
+ini_set('session.cookie_samesite', 'Lax');
+ini_set('session.use_only_cookies', 1);
 
 // Auto-detect HTTPS
 ini_set('session.cookie_secure', (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 1 : 0);
@@ -26,7 +57,13 @@ define('DEFAULT_MOTTO', 'Connecting Students with Opportunities');
 // ============================================
 // ADMIN DIRECT ACCESS KEY
 // ============================================
-define('ADMIN_ACCESS_KEY', 'BensonAdminAccess2025');
+define(
+    'ADMIN_ACCESS_KEY',
+    trim((string)$environmentValue(
+        'ADMIN_ACCESS_KEY',
+        $appEnvironment === 'development' ? 'BensonAdminAccess2025' : ''
+    ))
+);
 
 // ============================================
 // PATH CONSTANTS
@@ -35,6 +72,7 @@ define('BASE_PATH', dirname(__DIR__));
 define('PUBLIC_PATH', BASE_PATH . '/public');
 define('INCLUDES_PATH', BASE_PATH . '/includes');
 define('UPLOAD_PATH', PUBLIC_PATH . '/uploads');
+define('PDFTK_BINARY', trim((string)$environmentValue('PDFTK_BINARY', 'pdftk')));
 
 define('REPORT_UPLOAD_PATH',     UPLOAD_PATH . '/reports');
 define('EVALUATION_UPLOAD_PATH', UPLOAD_PATH . '/evaluations');
@@ -95,14 +133,20 @@ define('PASSWORD_MAX_LENGTH', 72);
 // ============================================
 // JWT CONFIGURATION (for future API)
 // ============================================
-define('JWT_SECRET', 'your-super-secret-jwt-key-change-this-in-production');
+define(
+    'JWT_SECRET',
+    trim((string)$environmentValue(
+        'JWT_SECRET',
+        $appEnvironment === 'development' ? 'development-only-change-this-secret' : ''
+    ))
+);
 define('JWT_EXPIRY', 7200);
 define('JWT_REFRESH_EXPIRY', 604800);
 
 // ============================================
 // TIMEZONE
 // ============================================
-date_default_timezone_set('Africa/Nairobi');
+date_default_timezone_set(trim((string)$environmentValue('APP_TIMEZONE', 'Africa/Nairobi')));
 
 // ============================================
 // EMAIL/SMTP CONFIGURATION
@@ -161,10 +205,12 @@ define('SESSION_TIMEOUT',    3600);
 // ============================================
 // DATABASE CONSTANTS
 // ============================================
-define('DB_HOST', 'localhost');
-define('DB_NAME', 'internship_management');
-define('DB_USER', 'root');
-define('DB_PASS', '');
+define('DB_HOST', trim((string)$environmentValue('DB_HOST', 'localhost')));
+define('DB_PORT', (int)$environmentValue('DB_PORT', 3306));
+define('DB_NAME', trim((string)$environmentValue('DB_NAME', 'internship_management')));
+define('DB_USER', trim((string)$environmentValue('DB_USER', 'root')));
+define('DB_PASS', (string)$environmentValue('DB_PASS', ''));
+define('DB_CHARSET', trim((string)$environmentValue('DB_CHARSET', 'utf8mb4')));
 
 // ============================================
 // ROLE CONSTANTS
@@ -298,6 +344,16 @@ function ensureUploadDirectories() {
     }
 }
 ensureUploadDirectories();
+$GLOBALS['appEnvironment'] = $appEnvironment;
+
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        header('Strict-Transport-Security: max-age=31536000');
+    }
+}
 
 // ============================================
 // SESSION START
@@ -321,9 +377,12 @@ $_SESSION['last_activity'] = time();
 // ENVIRONMENT CHECK
 // ============================================
 function isDevelopment() {
-    return $_SERVER['SERVER_NAME'] === 'localhost' ||
-           $_SERVER['SERVER_NAME'] === '127.0.0.1' ||
-           strpos($_SERVER['SERVER_NAME'], '.test') !== false;
+    $serverName = strtolower((string)($_SERVER['SERVER_NAME'] ?? $_SERVER['HTTP_HOST'] ?? ''));
+    $serverName = preg_replace('/:\d+$/', '', $serverName);
+    return $serverName === 'localhost'
+        || $serverName === '127.0.0.1'
+        || strpos($serverName, '.test') !== false
+        || (isset($GLOBALS['appEnvironment']) && $GLOBALS['appEnvironment'] === 'development');
 }
 
 // ============================================

@@ -2,12 +2,18 @@
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/middleware/verify_token.php';
 require_once dirname(__DIR__, 2) . '/includes/supervision_automation.php';
+require_once dirname(__DIR__, 2) . '/includes/attendance_reporting.php';
 
 $token = requireApiUser();
 if (($token['role'] ?? '') !== 'supervisor') {
     apiJson(['success' => false, 'message' => 'Supervisor access required.'], 403);
 }
 
+$isFacultyAdmin = ($token['admin_scope'] ?? null) === 'faculty'
+    && (int)($token['faculty_id'] ?? 0) > 0;
+$attendanceSummary = $isFacultyAdmin
+    ? getAttendanceDashboardSummary((int)$token['faculty_id'])
+    : null;
 $userId = (int)$token['sub'];
 $supervisor = dbFetchOne(
     "SELECT us.supervisor_id, us.full_name, us.title, us.email, us.phone,
@@ -55,7 +61,9 @@ if ($assignmentIds) {
         $assignmentIds
     );
     foreach ($periods as $period) {
-        $period['is_expired'] = isSupervisionPeriodExpired($period['expected_end_date']);
+        $period['is_expired'] = $period['status'] === 'inactive'
+            || isSupervisionPeriodExpired($period['expected_end_date']);
+        $period['has_started'] = hasSupervisionPeriodStarted($period['start_date']);
         $periodsByAssignment[(int)$period['assignment_id']][] = $period;
     }
 }
@@ -81,6 +89,8 @@ $activeAssignments = (int)(dbFetchValue(
 
 apiJson([
     'success' => true,
+    'is_faculty_admin' => $isFacultyAdmin,
+    'attendance_summary' => $attendanceSummary,
     'supervisor' => $supervisor,
     'stats' => [
         'active_assignments' => $activeAssignments,

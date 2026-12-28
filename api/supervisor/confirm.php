@@ -42,7 +42,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     if (!$period) {
         apiJson(['success' => false, 'message' => 'Supervision period not found or not assigned to you.'], 404);
     }
-    $period['is_expired'] = isSupervisionPeriodExpired($period['expected_end_date']);
+    $period['is_expired'] = $period['status'] === 'inactive'
+        || isSupervisionPeriodExpired($period['expected_end_date']);
+    $period['has_started'] = hasSupervisionPeriodStarted($period['start_date']);
     apiJson(['success' => true, 'period' => $period]);
 }
 
@@ -62,7 +64,7 @@ if ($action === 'confirm' && mb_strlen($comment) > 2000) {
 }
 
 $period = dbFetchOne(
-    "SELECT sp.period_id, sp.assignment_id, sp.period_label, sp.expected_end_date, sp.status,
+    "SELECT sp.period_id, sp.assignment_id, sp.period_label, sp.start_date, sp.expected_end_date, sp.status,
             sa.assigned_by, sa.status AS assignment_status,
             s.full_name AS student_name
      FROM supervision_periods sp
@@ -77,6 +79,12 @@ if (!$period) {
 }
 
 $isDone = $period['status'] === 'done';
+if ($action === 'confirm' && $period['status'] === 'inactive') {
+    apiJson([
+        'success' => false,
+        'message' => 'This supervision period is inactive. Only an administrator can extend it.',
+    ], 409);
+}
 if ($action === 'confirm' && isSupervisionPeriodExpired($period['expected_end_date'])) {
     apiJson([
         'success' => false,
@@ -91,11 +99,17 @@ if (($action === 'confirm' && $isDone) || ($action === 'reopen' && !$isDone)) {
             : 'This supervision is not currently completed.',
     ], 409);
 }
+if ($action === 'confirm' && !hasSupervisionPeriodStarted($period['start_date'])) {
+    apiJson([
+        'success' => false,
+        'message' => 'This supervision period is scheduled to start on ' . formatDate($period['start_date'], 'd M Y') . '. You can confirm it on or after that date.',
+    ], 409);
+}
 
 try {
     dbBeginTransaction();
     $period = dbFetchOne(
-        "SELECT sp.period_id, sp.assignment_id, sp.period_label, sp.expected_end_date, sp.status,
+        "SELECT sp.period_id, sp.assignment_id, sp.period_label, sp.start_date, sp.expected_end_date, sp.status,
                 sa.assigned_by, sa.status AS assignment_status,
                 s.full_name AS student_name
          FROM supervision_periods sp
@@ -106,17 +120,25 @@ try {
          FOR UPDATE",
         [$periodId, (int)$supervisor['supervisor_id']]
     );
-    if (!$period || ($action === 'confirm' && (
-            $period['status'] !== 'pending'
-            || isSupervisionPeriodExpired($period['expected_end_date'])
-        )) ||
-        ($action === 'reopen' && $period['status'] !== 'done')) {
+    $failureMessage = null;
+    if (!$period) {
+        $failureMessage = 'This supervision has already changed. Refresh and try again.';
+    } elseif ($action === 'confirm' && $period['status'] === 'inactive') {
+        $failureMessage = 'This supervision period is inactive. Only an administrator can extend it.';
+    } elseif ($action === 'confirm' && $period['status'] !== 'pending') {
+        $failureMessage = 'This supervision has already changed. Refresh and try again.';
+    } elseif ($action === 'confirm' && isSupervisionPeriodExpired($period['expected_end_date'])) {
+        $failureMessage = 'The confirmation period has ended. Please contact an administrator.';
+    } elseif ($action === 'confirm' && !hasSupervisionPeriodStarted($period['start_date'])) {
+        $failureMessage = 'This supervision period is scheduled to start on ' . formatDate($period['start_date'], 'd M Y') . '. You can confirm it on or after that date.';
+    } elseif ($action === 'reopen' && $period['status'] !== 'done') {
+        $failureMessage = 'This supervision is not currently completed.';
+    }
+    if ($failureMessage !== null) {
         dbRollback();
         apiJson([
             'success' => false,
-            'message' => $period && isSupervisionPeriodExpired($period['expected_end_date'])
-                ? 'The confirmation period has ended. Please contact an administrator.'
-                : 'This supervision has already changed. Refresh and try again.',
+            'message' => $failureMessage,
         ], 409);
     }
 
@@ -144,7 +166,7 @@ try {
         logAction($userId, 'confirmed_supervision', 'supervision_period', $periodId,
             "{$period['period_label']} confirmed for {$period['student_name']}");
         $stillPending = (int)(dbFetchValue(
-            "SELECT COUNT(*) FROM supervision_periods WHERE assignment_id = ? AND status = 'pending'",
+            "SELECT COUNT(*) FROM supervision_periods WHERE assignment_id = ? AND status IN ('pending', 'inactive')",
             [(int)$period['assignment_id']]
         ) ?: 0);
         if ($stillPending === 0) {

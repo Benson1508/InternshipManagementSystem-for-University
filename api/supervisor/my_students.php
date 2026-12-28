@@ -76,7 +76,9 @@ foreach ($assignments as $assignment) {
     $pendingHere = 0;
     $doneHere = 0;
     foreach ($periods as &$period) {
-        $period['is_expired'] = isSupervisionPeriodExpired($period['expected_end_date']);
+        $period['is_expired'] = $period['status'] === 'inactive'
+            || isSupervisionPeriodExpired($period['expected_end_date']);
+        $period['has_started'] = hasSupervisionPeriodStarted($period['start_date']);
         if ($period['status'] === 'done') {
             $doneHere++;
         } else {

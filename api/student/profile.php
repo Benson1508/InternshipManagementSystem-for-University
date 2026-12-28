@@ -5,14 +5,35 @@ $user = requireApiUser();
 if (($user['role'] ?? '') !== 'student') apiJson(['success' => false, 'message' => 'Student access required.'], 403);
 $student = dbFetchOne(
 	"SELECT s.student_id, s.student_number, s.registration_number, s.full_name, s.course,
-			s.faculty_id, s.phone, s.email, s.resume_path, s.profile_photo, f.faculty_name, u.email AS account_email
+			s.faculty_id, s.phone, s.email, s.resume_path, s.profile_photo,
+			s.emergency_contact_name, s.emergency_contact_phone, s.skills, s.interests,
+			f.faculty_name, u.email AS account_email
 	 FROM students s JOIN faculties f ON s.faculty_id = f.faculty_id
 	 JOIN users u ON s.user_id = u.user_id WHERE s.user_id = ?",
 	[(int)$user['sub']]
 );
 if (!$student) apiJson(['success' => false, 'message' => 'Student profile not found.'], 404);
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-	apiJson(['success' => true, 'profile' => $student, 'faculties' => dbFetchAll('SELECT faculty_id, faculty_name FROM faculties ORDER BY faculty_name')]);
+	$readinessFields = [
+		'full_name' => 'Full name',
+		'email' => 'Email',
+		'phone' => 'Phone',
+		'course' => 'Course',
+		'profile_photo' => 'Profile photo',
+		'resume_path' => 'Resume',
+		'emergency_contact_name' => 'Emergency contact',
+		'emergency_contact_phone' => 'Emergency phone',
+		'skills' => 'Skills',
+	];
+	$items = [];
+	$complete = 0;
+	foreach ($readinessFields as $field => $label) {
+		$done = trim((string)($student[$field] ?? '')) !== '';
+		if ($done) $complete++;
+		$items[] = ['key' => $field, 'label' => $label, 'complete' => $done];
+	}
+	$readiness = ['percentage' => (int)round(($complete / count($items)) * 100), 'items' => $items];
+	apiJson(['success' => true, 'profile' => $student, 'faculties' => dbFetchAll('SELECT faculty_id, faculty_name FROM faculties ORDER BY faculty_name'), 'readiness' => $readiness]);
 }
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'PUT') apiJson(['success' => false, 'message' => 'POST or PUT is required.'], 405);
 $hasPhotoUpload = isset($_FILES['profile_photo']) && $_FILES['profile_photo']['error'] !== UPLOAD_ERR_NO_FILE;
@@ -78,14 +99,29 @@ $email = trim($body['email'] ?? '');
 $phone = trim($body['phone'] ?? '');
 $course = trim($body['course'] ?? '');
 $facultyId = (int)($body['faculty_id'] ?? 0);
+$emergencyName = trim($body['emergency_contact_name'] ?? '');
+$emergencyPhone = trim($body['emergency_contact_phone'] ?? '');
+$skills = trim($body['skills'] ?? '');
+$interests = trim($body['interests'] ?? '');
 if ($name === '' || !validateEmail($email) || !validatePhone($phone) || $course === '' || !$facultyId) apiJson(['success' => false, 'message' => 'Enter a valid name, email, phone, course, and faculty.'], 422);
+if ($emergencyPhone !== '' && !validatePhone($emergencyPhone)) apiJson(['success' => false, 'message' => 'Emergency contact phone must be exactly 10 digits.'], 422);
 $duplicate = getUserByEmail($email);
 if ($duplicate && (int)$duplicate['user_id'] !== (int)$user['sub']) apiJson(['success' => false, 'message' => 'That email is already in use.'], 422);
 if (!dbFetchOne('SELECT faculty_id FROM faculties WHERE faculty_id = ?', [$facultyId])) apiJson(['success' => false, 'message' => 'Select a valid faculty.'], 422);
 try {
 	db()->beginTransaction();
 	dbUpdate('users', ['email' => $email], 'user_id = ?', [(int)$user['sub']]);
-	dbUpdate('students', ['full_name' => $name, 'email' => $email, 'phone' => $phone, 'course' => $course, 'faculty_id' => $facultyId], 'student_id = ?', [(int)$student['student_id']]);
+	dbUpdate('students', [
+		'full_name' => $name,
+		'email' => $email,
+		'phone' => $phone,
+		'course' => $course,
+		'faculty_id' => $facultyId,
+		'emergency_contact_name' => $emergencyName ?: null,
+		'emergency_contact_phone' => $emergencyPhone ?: null,
+		'skills' => $skills ?: null,
+		'interests' => $interests ?: null,
+	], 'student_id = ?', [(int)$student['student_id']]);
 	logAction((int)$user['sub'], 'updated_profile', 'student', (int)$student['student_id'], 'Updated profile from mobile app');
 	db()->commit();
 	apiJson(['success' => true, 'message' => 'Profile updated.']);

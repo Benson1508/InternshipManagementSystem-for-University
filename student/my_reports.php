@@ -227,7 +227,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     <?php endif; ?>
                     
                     <?php if ($report['status'] === 'submitted'): ?>
-                        <span class="status-message">⏳ Pending review by administrator</span>
+                        <span class="status-message">Pending review by administrator</span>
                     <?php elseif ($report['status'] === 'reviewed'): ?>
                         <span class="status-message reviewed"> Reviewed by administrator</span>
                     <?php endif; ?>

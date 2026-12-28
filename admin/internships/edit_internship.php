@@ -46,6 +46,7 @@ if ($facultyScope !== null && (int)$internship['faculty_id'] !== (int)$facultySc
 }
 
 $errors = [];
+$today = date('Y-m-d');
 $form = [
     'title' => $internship['title'],
     'description' => $internship['description'] ?? '',
@@ -73,13 +74,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($form['start_date'] !== '' && !validateDate($form['start_date'])) {
             $errors[] = 'Invalid start date format.';
+        } elseif ($form['start_date'] !== $internship['start_date'] && !validateDateNotInPast($form['start_date'])) {
+            $errors[] = 'Start date cannot be in the past.';
         }
         if ($form['end_date'] !== '' && !validateDate($form['end_date'])) {
             $errors[] = 'Invalid end date format.';
+        } elseif ($form['end_date'] !== $internship['end_date'] && !validateDateNotInPast($form['end_date'])) {
+            $errors[] = 'End date cannot be in the past.';
         }
         if ($form['start_date'] !== '' && $form['end_date'] !== ''
             && validateDate($form['start_date']) && validateDate($form['end_date'])
-            && strtotime($form['end_date']) < strtotime($form['start_date'])) {
+            && strtotime($form['end_date']) <= strtotime($form['start_date'])) {
             $errors[] = 'End date must be after the start date.';
         }
         if ($form['supervisor_email'] !== '' && !validateEmail($form['supervisor_email'])) {
@@ -210,11 +215,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
             <div class="form-row">
                 <div class="form-group">
                     <label class="form-label" for="start_date">Start Date <span class="required">*</span></label>
-                    <input type="date" id="start_date" name="start_date" class="form-control" value="<?php echo htmlspecialchars($form['start_date']); ?>" required>
+                    <input type="date" id="start_date" name="start_date" class="form-control" min="<?php echo htmlspecialchars($internship['start_date'] < $today && $form['start_date'] === $internship['start_date'] ? $internship['start_date'] : $today); ?>" value="<?php echo htmlspecialchars($form['start_date']); ?>" data-original-value="<?php echo htmlspecialchars($internship['start_date']); ?>" required>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="end_date">End Date <span class="required">*</span></label>
-                    <input type="date" id="end_date" name="end_date" class="form-control" value="<?php echo htmlspecialchars($form['end_date']); ?>" required>
+                    <input type="date" id="end_date" name="end_date" class="form-control" min="<?php echo htmlspecialchars($internship['end_date'] < $today && $form['end_date'] === $internship['end_date'] ? $internship['end_date'] : $today); ?>" value="<?php echo htmlspecialchars($form['end_date']); ?>" data-original-value="<?php echo htmlspecialchars($internship['end_date']); ?>" required>
                 </div>
             </div>
 
@@ -236,6 +241,21 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </form>
     </div>
 </div>
+
+<script>
+(function () {
+    var today = '<?php echo htmlspecialchars($today, ENT_QUOTES, 'UTF-8'); ?>';
+    document.querySelectorAll('input[type="date"][data-original-value]').forEach(function (input) {
+        var originalDate = input.getAttribute('data-original-value');
+        input.addEventListener('focus', function () { input.min = today; });
+        input.addEventListener('input', function () { input.min = today; });
+        input.addEventListener('change', function () { input.min = today; });
+        input.addEventListener('blur', function () {
+            if (originalDate && originalDate < today && input.value === originalDate) input.min = originalDate;
+        });
+    });
+})();
+</script>
 
 <style>
     .edit-internship-page { max-width: 900px; margin: 0 auto; }

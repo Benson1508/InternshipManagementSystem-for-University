@@ -2,7 +2,7 @@
 // admin/supervisors/list_supervisors.php
 // Lists all university supervisors.
 
-$pageTitle = 'University Supervisors';
+$pageTitle = 'Lecturers';
 $pageSubtitle = 'Manage lecturers and staff who supervise student internships';
 
 define('REQUIRE_LOGIN', true);
@@ -121,13 +121,13 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
              Bulk Upload
         </a>
         <a href="<?php echo BASE_URL; ?>/admin/supervisors/add_supervisor.php" class="btn btn-primary">
-             Add Supervisor
+             Add Lecturer
         </a>
     </div>
 
     <div class="alert alert-info">
         <div class="alert-content">
-            <span class="alert-icon">ℹ</span>
+            <span class="alert-icon"></span>
             <div>
                 <strong>Grant Faculty Admin access to a university supervisor</strong>
                 <p>Use the “Make Faculty Admin” button in that supervisor’s row. Students and employers cannot be assigned administrator access.</p>
@@ -252,7 +252,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                         ?>
                                     </div>
                                     <?php if (!empty($s['staff_id'])): ?>
-                                        <div class="supervisor-staff">🆔 <?php echo htmlspecialchars($s['staff_id']); ?></div>
+                                        <div class="supervisor-staff"><?php echo htmlspecialchars($s['staff_id']); ?></div>
                                     <?php endif; ?>
                                 </div>
                             </td>
@@ -294,7 +294,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
                                     <?php endif; ?>
                                     <?php if ((int)$s['pending_supervisions'] > 0): ?>
                                         <div class="assign-pending">
-                                            ⏳ <?php echo (int)$s['pending_supervisions']; ?> pending
+                                            <?php echo (int)$s['pending_supervisions']; ?> pending
                                         </div>
                                     <?php endif; ?>
                                     <?php if ((int)$s['active_assignments'] === 0 && (int)$s['pending_supervisions'] === 0): ?>

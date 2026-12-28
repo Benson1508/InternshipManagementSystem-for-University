@@ -11,15 +11,16 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     apiJson(['success' => false, 'message' => 'POST is required.'], 405);
 }
 if (!isset($_FILES['import_file']) || $_FILES['import_file']['error'] !== UPLOAD_ERR_OK) {
-    apiJson(['success' => false, 'message' => 'Choose a student CSV file to upload.'], 422);
+    apiJson(['success' => false, 'message' => 'Choose a student CSV or Excel file to upload.'], 422);
 }
 
 $file = $_FILES['import_file'];
 if ((int)$file['size'] > 5 * 1024 * 1024) {
-    apiJson(['success' => false, 'message' => 'The CSV file must be no larger than 5 MB.'], 422);
+    apiJson(['success' => false, 'message' => 'The student file must be no larger than 5 MB.'], 422);
 }
-if (strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION)) !== 'csv') {
-    apiJson(['success' => false, 'message' => 'Only CSV files are supported for student imports.'], 422);
+$extension = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+if (!in_array($extension, ['csv', 'xlsx', 'xls'], true)) {
+    apiJson(['success' => false, 'message' => 'Only CSV and Excel (.xlsx or .xls) files are supported for student imports.'], 422);
 }
 
 $action = $_GET['action'] ?? 'preview';
@@ -33,7 +34,7 @@ $facultyScope = ($admin['admin_scope'] ?? null) === 'faculty'
 $defaultFacultyId = max(0, (int)($_GET['default_faculty_id'] ?? 0));
 
 try {
-    $parsed = parseStudentCsv($file['tmp_name'], $defaultFacultyId, $facultyScope);
+    $parsed = parseStudentImportFile($file['tmp_name'], $extension, $defaultFacultyId, $facultyScope);
     if ($action === 'preview') {
         apiJson([
             'success' => true,
@@ -74,6 +75,6 @@ try {
     error_log('Mobile student import failed: ' . $e->getMessage());
     $message = $e instanceof StudentImportException
         ? $e->getMessage()
-        : 'The student file could not be imported. Check the CSV contents and try again.';
+        : 'The student file could not be imported. Check the CSV or Excel contents and try again.';
     apiJson(['success' => false, 'message' => $message], 422);
 }

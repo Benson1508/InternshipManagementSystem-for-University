@@ -14,6 +14,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/industry_assessment.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 $facultyScope = getFacultyScope();
 
@@ -69,6 +70,11 @@ if ($facultyScope !== null && (int)$evaluation['faculty_id'] !== (int)$facultySc
     redirect(BASE_URL . '/admin/evaluations/list_evaluations.php');
     exit;
 }
+if ($evaluation['status'] === 'draft') {
+    setFlash('error', 'Evaluation not found.');
+    redirect(BASE_URL . '/admin/evaluations/list_evaluations.php');
+    exit;
+}
 if (isMainAdmin() && $evaluation['status'] !== 'approved') {
     setFlash('error', 'Only faculty-approved evaluations are available to main administrators.');
     redirect(BASE_URL . '/admin/evaluations/list_evaluations.php');
@@ -76,8 +82,14 @@ if (isMainAdmin() && $evaluation['status'] !== 'approved') {
 }
 
 $auditLogs = getAuditLogs('evaluation', $evaluationId);
-$industryScores = decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
-$industryTotal = $industryScores !== null ? industryAssessmentTotal($industryScores) : null;
+$formRevision = evaluationFormGetById('employer', $evaluation['form_template_id'] ?? null);
+$hasDynamicIndustryScores = !empty($evaluation['assessment_responses_json']);
+$industryScores = $hasDynamicIndustryScores
+    ? evaluationFormDecodeScores($evaluation['assessment_responses_json'], $formRevision['template'])
+    : decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
+$industryTotal = isset($evaluation['assessment_total_score']) && $evaluation['assessment_total_score'] !== null
+    ? (float)$evaluation['assessment_total_score']
+    : ($industryScores !== null ? industryAssessmentTotal($industryScores) : null);
 
 function getScoreDescription($score) {
     $descriptions = [
@@ -334,7 +346,9 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
     <div class="card scores-card">
         <div class="card-header">
-            <h3 class="card-title">Evaluation Scores</h3>
+            <h3 class="card-title"><?php echo $industryScores !== null
+                ? htmlspecialchars($formRevision['template']['title'])
+                : 'Evaluation Scores'; ?></h3>
             <span class="card-subtitle">
                 <?php echo $industryScores !== null
                     ? 'Total Score: ' . (int)$industryTotal . ' / 40'
@@ -343,18 +357,28 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         </div>
         <div class="card-body">
             <?php if ($industryScores !== null): ?>
+                <p><?php echo htmlspecialchars($formRevision['template']['instructions']); ?></p>
+            <?php endif; ?>
+            <?php if ($industryScores !== null): ?>
                 <div class="table-wrapper">
                     <table class="assessment-table">
-                        <thead><tr><th>Objective</th><th>Rating</th></tr></thead>
+                        <thead><tr><th>Section</th><th>Maximum marks</th><th>Score</th></tr></thead>
                         <tbody>
-                        <?php foreach (industryAssessmentObjectives() as $objective => $label): ?>
+                        <?php foreach ($formRevision['template']['criteria'] as $criterion):
+                            $score = $industryScores[$criterion['id']] ?? null;
+                            $maximum = $hasDynamicIndustryScores ? (float)$criterion['max_marks'] : 4;
+                        ?>
                             <tr>
-                                <th scope="row"><?php echo htmlspecialchars($label); ?></th>
-                                <td><?php echo $industryScores[$objective] === null ? 'Not tested' : (int)$industryScores[$objective] . ' / 4'; ?></td>
+                                <th scope="row">
+                                    <?php echo htmlspecialchars($criterion['label']); ?>
+                                    <?php if ($criterion['description'] !== ''): ?><small><?php echo htmlspecialchars($criterion['description']); ?></small><?php endif; ?>
+                                </th>
+                                <td><?php echo htmlspecialchars((string)$maximum); ?></td>
+                                <td><?php echo $score === null ? 'Not tested' : htmlspecialchars((string)$score); ?></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
-                        <tfoot><tr><th>Total Score</th><th><?php echo (int)$industryTotal; ?> / 40</th></tr></tfoot>
+                        <tfoot><tr><th colspan="2">Total Score</th><th><?php echo number_format((float)$industryTotal, 2); ?> / 40</th></tr></tfoot>
                     </table>
                 </div>
                 <div class="detail-row">

@@ -13,26 +13,40 @@ require_once dirname(__DIR__) . '/includes/functions.php';
 require_once dirname(__DIR__) . '/includes/auth_check.php';
 require_once dirname(__DIR__) . '/includes/notify.php';
 require_once dirname(__DIR__) . '/includes/weekly_logbook.php';
+require_once dirname(__DIR__) . '/includes/internship_periods.php';
 
-$student = dbFetchOne(
+$logbookStudent = dbFetchOne(
     'SELECT student_id, full_name, student_number, registration_number, user_id, faculty_id
      FROM students WHERE user_id = ?',
     [(int)$_SESSION['user_id']]
 );
 
-if (!$student) {
+if (!$logbookStudent) {
     setFlash('error', 'Student profile not found.');
     redirect(BASE_URL . '/auth/logout.php');
     exit;
 }
 
-if (empty($student['faculty_id'])) {
+if (empty($logbookStudent['faculty_id'])) {
     setFlash('error', 'Your student profile is not assigned to a faculty. Contact your faculty administrator.');
     redirect(BASE_URL . '/student/dashboard.php');
     exit;
 }
 
-$logbookSections = getFacultyWeeklyLogbookSections((int)$student['faculty_id']);
+$logbookSections = getFacultyWeeklyLogbookSections((int)$logbookStudent['faculty_id']);
+$currentPeriod = getCurrentInternshipPeriod();
+$today = date('Y-m-d');
+$sharedPeriodStarted = $currentPeriod
+    && !empty($currentPeriod['started_at'])
+    && isset($currentPeriod['start_date'], $currentPeriod['end_date'])
+    && validateDate($currentPeriod['start_date'])
+    && validateDate($currentPeriod['end_date'])
+    && $currentPeriod['start_date'] <= $today
+    && $currentPeriod['end_date'] >= $today;
+$internshipAvailabilityCondition = $sharedPeriodStarted
+    ? "(i.status IN ('in_progress', 'active', 'approved')
+        OR (i.status = 'pending' AND i.start_date <= CURDATE() AND i.end_date >= CURDATE()))"
+    : "i.status IN ('in_progress', 'active', 'approved')";
 
 $internships = dbFetchAll(
     "SELECT i.internship_id, i.title, i.start_date, i.end_date,
@@ -43,11 +57,14 @@ $internships = dbFetchAll(
      JOIN university_supervisors us ON us.supervisor_id = sa.supervisor_id AND us.status = 'active'
      JOIN users supervisor_user ON supervisor_user.user_id = us.user_id
        AND supervisor_user.status = 'active' AND supervisor_user.is_deleted = 0
-     WHERE i.student_id = ? AND i.status IN ('in_progress', 'active', 'approved')
+     WHERE i.student_id = ? AND {$internshipAvailabilityCondition}
        AND i.is_deleted = 0
-     ORDER BY i.start_date ASC",
-    [(int)$student['student_id']]
+     ORDER BY (i.start_date <= CURDATE() AND i.end_date >= CURDATE()) DESC,
+              i.start_date DESC, i.internship_id DESC",
+    [(int)$logbookStudent['student_id']]
 );
+$activeInternship = $internships[0] ?? null;
+$activeInternshipId = $activeInternship ? (int)$activeInternship['internship_id'] : 0;
 
 $errors = [];
 $submitted = false;
@@ -61,16 +78,12 @@ foreach ($logbookSections as $section) {
 }
 $weekNumber = isset($_POST['week_number']) ? (int)$_POST['week_number'] : 1;
 $recordDate = trim($_POST['record_date'] ?? date('Y-m-d'));
-$selectedInternshipId = (int)($_POST['internship_id'] ?? 0);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validateCsrf()) {
         $errors[] = 'Security validation failed. Please try again.';
     }
 
-    if ($selectedInternshipId <= 0) {
-        $errors[] = 'Select an internship.';
-    }
     if ($weekNumber < 1 || $weekNumber > 60) {
         $errors[] = 'Week number must be between 1 and 60.';
     }
@@ -105,8 +118,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              JOIN users supervisor_user ON supervisor_user.user_id = us.user_id
                AND supervisor_user.status = 'active' AND supervisor_user.is_deleted = 0
              WHERE i.internship_id = ? AND i.student_id = ?
-               AND i.status IN ('in_progress', 'active', 'approved') AND i.is_deleted = 0",
-            [$selectedInternshipId, (int)$student['student_id']]
+               AND {$internshipAvailabilityCondition} AND i.is_deleted = 0",
+            [$activeInternshipId, (int)$logbookStudent['student_id']]
         );
 
         if (!$internship) {
@@ -129,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 dbFetchOne(
                     'SELECT internship_id FROM internships WHERE internship_id = ? AND student_id = ? FOR UPDATE',
-                    [$selectedInternshipId, (int)$student['student_id']]
+                    [$activeInternshipId, (int)$logbookStudent['student_id']]
                 );
 
                 $internship = dbFetchOne(
@@ -145,9 +158,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      JOIN users supervisor_user ON supervisor_user.user_id = us.user_id
                        AND supervisor_user.status = 'active' AND supervisor_user.is_deleted = 0
                      WHERE i.internship_id = ? AND i.student_id = ?
-                       AND i.status IN ('in_progress', 'active', 'approved') AND i.is_deleted = 0
+                       AND {$internshipAvailabilityCondition} AND i.is_deleted = 0
                      FOR UPDATE",
-                    [$selectedInternshipId, (int)$student['student_id']]
+                    [$activeInternshipId, (int)$logbookStudent['student_id']]
                 );
                 if (!$internship) {
                     throw new DomainException('This internship no longer has an active assigned supervisor.');
@@ -158,7 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      WHERE internship_id = ? AND student_id = ?
                        AND report_type = 'other' AND title = ?
                        AND file_path LIKE 'weekly_logbook_%'",
-                    [$selectedInternshipId, (int)$student['student_id'], $reportTitle]
+                    [$activeInternshipId, (int)$logbookStudent['student_id'], $reportTitle]
                 );
                 if ($existing) {
                     throw new DomainException('You have already submitted a logbook for this week and internship.');
@@ -179,8 +192,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $fileCreated = true;
 
                 $reportId = dbInsert('internship_reports', [
-                    'internship_id' => $selectedInternshipId,
-                    'student_id' => (int)$student['student_id'],
+                    'internship_id' => $activeInternshipId,
+                    'student_id' => (int)$logbookStudent['student_id'],
                     'title' => $reportTitle,
                     'report_type' => 'other',
                     'file_path' => $fileName,
@@ -197,7 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'submitted_weekly_logbook',
                     'report',
                     (int)$reportId,
-                    "Submitted week {$weekNumber} logbook for internship #{$selectedInternshipId}"
+                    "Submitted week {$weekNumber} logbook for internship #{$activeInternshipId}"
                 );
 
                 dbCommit();
@@ -207,11 +220,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     createNotification(
                         (int)$internship['supervisor_user_id'],
-                        $student['full_name'] . ' submitted a weekly logbook for Week ' . $weekNumber . '.',
+                        $logbookStudent['full_name'] . ' submitted a weekly logbook for Week ' . $weekNumber . '.',
                         BASE_URL . '/supervisor/view_weekly_logbook.php?id=' . (int)$reportId
                     );
                     createNotification(
-                        (int)$student['user_id'],
+                        (int)$logbookStudent['user_id'],
                         'Your weekly logbook for Week ' . $weekNumber . ' was submitted to your supervisor.',
                         BASE_URL . '/student/my_reports.php'
                     );
@@ -224,7 +237,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $answers = array_fill_keys(array_keys($answers), '');
                 $weekNumber = 1;
                 $recordDate = date('Y-m-d');
-                $selectedInternshipId = 0;
             } catch (DomainException $e) {
                 if ($transactionStarted) {
                     dbRollback();
@@ -273,7 +285,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
     <?php if (!$internships): ?>
         <section class="card empty-state">
             <h2>No supervised internship available</h2>
-            <p>You can submit a weekly logbook once you have an active internship with an assigned active supervisor.</p>
+            <p>You can submit a weekly logbook once your internship has started and an active supervisor is assigned.</p>
         </section>
     <?php elseif (!$submitted): ?>
         <form method="POST" class="logbook-form">
@@ -282,15 +294,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <div class="card-header"><h2 class="card-title">Logbook Details</h2></div>
                 <div class="card-body form-grid">
                     <div class="form-group">
-                        <label for="internship_id">Internship</label>
-                        <select id="internship_id" name="internship_id" class="form-control" required>
-                            <option value="">Select internship...</option>
-                            <?php foreach ($internships as $internship): ?>
-                                <option value="<?php echo (int)$internship['internship_id']; ?>" <?php echo $selectedInternshipId === (int)$internship['internship_id'] ? 'selected' : ''; ?>>
-                                    <?php echo htmlspecialchars($internship['title'] . ' at ' . $internship['company_name'] . ' — Supervisor: ' . trim(($internship['supervisor_title'] ?? '') . ' ' . $internship['supervisor_name'])); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
+                        <div class="form-label">Current Internship</div>
+                        <div class="form-control" role="status" style="height:auto;min-height:44px;">
+                            <?php echo htmlspecialchars($activeInternship['title'] . ' at ' . $activeInternship['company_name'], ENT_QUOTES, 'UTF-8'); ?>
+                            <br><small>Supervisor: <?php echo htmlspecialchars(trim(($activeInternship['supervisor_title'] ?? '') . ' ' . $activeInternship['supervisor_name']), ENT_QUOTES, 'UTF-8'); ?></small>
+                        </div>
+                        <div class="form-hint">Your logbook will be linked to this internship automatically.</div>
                     </div>
                     <div class="form-group">
                         <label for="week_number">Week number</label>
@@ -302,9 +311,9 @@ require_once dirname(__DIR__) . '/includes/header.php';
                     </div>
                 </div>
                 <div class="card-body student-info">
-                    <strong>Name:</strong> <?php echo htmlspecialchars($student['full_name']); ?>
-                    &nbsp; <strong>Reg. No:</strong> <?php echo htmlspecialchars($student['registration_number']); ?>
-                    <p>Company details will be included automatically from the selected internship.</p>
+                    <strong>Name:</strong> <?php echo htmlspecialchars((string)$logbookStudent['full_name']); ?>
+                    &nbsp; <strong>Reg. No:</strong> <?php echo htmlspecialchars(trim((string)($logbookStudent['registration_number'] ?? '')) ?: 'Not provided'); ?>
+                    <p>Company details will be included automatically from your current internship.</p>
                 </div>
             </section>
 

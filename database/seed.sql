@@ -1,0 +1,4 @@
+-- No default credentials are shipped with this repository.
+-- After importing database/schema.sql and the numbered migrations, create
+-- administrator and initial reference data through the application's
+-- reviewed setup process.

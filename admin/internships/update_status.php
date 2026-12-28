@@ -15,6 +15,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
+require_once dirname(__DIR__, 2) . '/includes/internship_start_notification.php';
 
 $facultyScope = getFacultyScope();
 
@@ -61,12 +62,14 @@ if (!in_array($requestedStatus, $allowedStatuses, true)) {
 $internship = dbFetchOne(
     "SELECT i.internship_id, i.status, i.title, i.start_date, i.end_date,
             i.academic_year, i.is_deleted,
-            s.student_id, s.full_name as student_name, s.student_number,
+            s.student_id, s.user_id AS student_user_id, u.email AS student_email,
+            s.full_name as student_name, s.student_number,
             s.course, s.faculty_id,
             f.faculty_name,
             e.company_name
      FROM internships i
      JOIN students s   ON i.student_id  = s.student_id
+     JOIN users u      ON u.user_id = s.user_id
      JOIN faculties f  ON s.faculty_id  = f.faculty_id
      JOIN employers e  ON i.employer_id = e.employer_id
      WHERE i.internship_id = ?",
@@ -163,8 +166,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 dbCommit();
 
-                // Notify the student (best-effort — ignore if the helper isn't defined)
-                if (function_exists('notifyInternshipStatusChanged')) {
+                $flashType = 'success';
+                $flashMessage = "Internship marked as {$statusLabels[$requestedStatus]}.";
+                if ($requestedStatus === 'in_progress') {
+                    $delivery = notifyStudentInternshipStarted(
+                        $internshipId,
+                        (int)$internship['student_user_id'],
+                        (string)$internship['student_email'],
+                        (string)$internship['student_name'],
+                        (string)$internship['title'],
+                        (string)$internship['company_name']
+                    );
+                    if ($delivery['dashboard'] && $delivery['email_queued']) {
+                        $flashMessage .= ' The student was notified on the dashboard and an email was queued.';
+                    } else {
+                        $failedChannels = [];
+                        if (!$delivery['dashboard']) {
+                            $failedChannels[] = 'dashboard';
+                        }
+                        if (!$delivery['email_queued']) {
+                            $failedChannels[] = 'email';
+                        }
+                        $flashType = 'warning';
+                        $flashMessage .= ' The student could not be notified through ' .
+                            implode(' and ', $failedChannels) . '. Check the application logs.';
+                    }
+                } elseif (function_exists('notifyInternshipStatusChanged')) {
                     notifyInternshipStatusChanged(
                         $internshipId,
                         $internship['student_id'],
@@ -173,13 +200,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 } elseif (function_exists('createNotification')) {
                     createNotification(
-                        $internship['student_id'],
+                        (int)$internship['student_user_id'],
                         "Your internship status has been updated to " . $statusLabels[$requestedStatus] . ".",
                         BASE_URL . '/student/dashboard.php'
                     );
                 }
 
-                setFlash('success', "Internship marked as {$statusLabels[$requestedStatus]}.");
+                setFlash($flashType, $flashMessage);
                 redirect(BASE_URL . '/admin/internships/list_internships.php');
                 exit;
 

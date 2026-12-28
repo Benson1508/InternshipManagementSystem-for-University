@@ -8,7 +8,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 
 $settings = getSiteSettings();
 $activeInternships = (int)dbFetchValue(
-    "SELECT COUNT(*) FROM internships WHERE status = 'in_progress' AND is_deleted = 0"
+    "SELECT COUNT(*) FROM internships
+     WHERE status IN ('pending', 'in_progress')
+       AND start_date <= CURDATE()
+       AND end_date >= CURDATE()
+       AND is_deleted = 0"
 );
 
 apiJson([

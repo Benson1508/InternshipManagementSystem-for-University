@@ -11,6 +11,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
 require_once dirname(__DIR__, 2) . '/includes/auth_check.php';
 require_once dirname(__DIR__, 2) . '/includes/industry_assessment.php';
+require_once dirname(__DIR__, 2) . '/includes/evaluation_form_templates.php';
 
 $facultyScope = getFacultyScope();
 
@@ -133,8 +134,14 @@ $admin = dbFetchOne(
     [$evaluation['approved_by']]
 );
 $approvedBy = $admin['email'] ?? 'Administrator';
-$industryScores = decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
-$industryTotal = $industryScores !== null ? industryAssessmentTotal($industryScores) : null;
+$formRevision = evaluationFormGetById('employer', $evaluation['form_template_id'] ?? null);
+$hasDynamicIndustryScores = !empty($evaluation['assessment_responses_json']);
+$industryScores = $hasDynamicIndustryScores
+    ? evaluationFormDecodeScores($evaluation['assessment_responses_json'], $formRevision['template'])
+    : decodeIndustryAssessment($evaluation['assessment_scores'] ?? null);
+$industryTotal = isset($evaluation['assessment_total_score']) && $evaluation['assessment_total_score'] !== null
+    ? (float)$evaluation['assessment_total_score']
+    : ($industryScores !== null ? industryAssessmentTotal($industryScores) : null);
 
 // ============================================
 // HTML CONTENT FOR PDF
@@ -142,9 +149,15 @@ $industryTotal = $industryScores !== null ? industryAssessmentTotal($industrySco
 
 if ($industryScores !== null) {
     $assessmentRows = '';
-    foreach (industryAssessmentObjectives() as $objective => $label) {
-        $ratingValue = $industryScores[$objective] === null ? 'Not tested' : (int)$industryScores[$objective] . ' / 4';
-        $assessmentRows .= '<tr><th>' . htmlspecialchars($label) . '</th><td>' . htmlspecialchars($ratingValue) . '</td></tr>';
+    foreach ($formRevision['template']['criteria'] as $criterion) {
+        $score = $industryScores[$criterion['id']] ?? null;
+        $maximum = $hasDynamicIndustryScores ? (float)$criterion['max_marks'] : 4;
+        $description = $criterion['description'] !== ''
+            ? '<br><small>' . htmlspecialchars($criterion['description']) . '</small>'
+            : '';
+        $assessmentRows .= '<tr><th>' . htmlspecialchars($criterion['label']) . $description . '</th><td>'
+            . htmlspecialchars((string)$maximum) . '</td><td>'
+            . ($score === null ? 'Not tested' : htmlspecialchars((string)$score)) . '</td></tr>';
     }
     $html = '<!DOCTYPE html>
     <html><head><meta charset="UTF-8"><title>Industry Supervisor Assessment</title>
@@ -159,15 +172,16 @@ if ($industryScores !== null) {
         .signature{margin-top:34px;width:50%;border-top:1px solid #2F3B52;padding-top:8px}
     </style></head><body>
     <h1>' . htmlspecialchars($siteName) . '</h1>
-    <div class="subtitle">Industry Supervisor Assessment Form</div>
+    <div class="subtitle">' . htmlspecialchars($formRevision['template']['title']) . '</div>
+    <p>' . htmlspecialchars($formRevision['template']['instructions']) . '</p>
     <table class="details">
         <tr><td class="label">Student Name</td><td>' . htmlspecialchars($evaluation['student_name']) . '</td><td class="label">Date</td><td>' . formatDate($evaluation['evaluation_date']) . '</td></tr>
         <tr><td class="label">Company</td><td colspan="3">' . htmlspecialchars($evaluation['company_name']) . '</td></tr>
     </table>
     <table class="scores">
-        <thead><tr><th>Objective</th><th>Rating</th></tr></thead>
+        <thead><tr><th>Section</th><th>Maximum marks</th><th>Score</th></tr></thead>
         <tbody>' . $assessmentRows . '</tbody>
-        <tfoot><tr><th class="total" colspan="2">Total Score: ' . (int)$industryTotal . ' / 40</th></tr></tfoot>
+        <tfoot><tr><th class="total" colspan="3">Total Score: ' . number_format((float)$industryTotal, 2) . ' / 40</th></tr></tfoot>
     </table>
     <div class="signature">Supervisor: ' . htmlspecialchars($evaluation['supervisor_name']) . '<br>Sign &amp; Stamp: ' . htmlspecialchars($evaluation['supervisor_signature'] ?? '') . '</div>
     </body></html>';

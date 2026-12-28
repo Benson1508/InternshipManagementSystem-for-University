@@ -112,6 +112,7 @@ export default function AdminDashboardScreen() {
         <QuickLink label="All admin modules" onPress={() => router.push('/admin-modules')} />
         <QuickLink label="Contact Us inbox" onPress={() => router.push('/admin-contact-messages')} />
         <QuickLink label="Create or assign records" onPress={() => router.push('/admin-manage')} />
+        <QuickLink label="Evaluation form templates" onPress={() => router.push('/admin-evaluation-templates')} />
         {isFacultyAdmin ? <QuickLink label="Faculty logbook format" onPress={() => router.push('/admin-logbook-template')} /> : null}
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
@@ -162,6 +163,16 @@ function Overview({ dashboard, metrics, evaluations, reports, canReviewEvaluatio
         <Text style={styles.metricLabel}>{metric.label}</Text>
       </View>)}
     </View>
+
+    {dashboard.attendance_summary.available ? <View style={styles.panel}>
+      <PanelHeader title="Attendance today" />
+      <View style={styles.attendanceMetrics}>
+        <AttendanceMetric label="Present today" value={dashboard.attendance_summary.present_today} />
+        <AttendanceMetric label="Absent today" value={dashboard.attendance_summary.absent_today} />
+        <AttendanceMetric label="Needs review" value={dashboard.attendance_summary.needs_review} attention />
+        <AttendanceMetric label="Average attendance" value={`${Number(dashboard.attendance_summary.average_attendance).toFixed(1)}%`} />
+      </View>
+    </View> : <Text style={styles.warningBox}>Attendance dashboard data is unavailable until the attendance workflow migrations are applied.</Text>}
 
     {!dashboard.university_evaluations_enabled ? <Text style={styles.warningBox}>
       University supervisor evaluations are not enabled in the database yet. Import the university supervisor evaluations migration, then reload this page.
@@ -297,6 +308,13 @@ function Overview({ dashboard, metrics, evaluations, reports, canReviewEvaluatio
   </>;
 }
 
+function AttendanceMetric({ label, value, attention = false }: { label: string; value: number | string; attention?: boolean }) {
+  return <View style={[styles.attendanceMetric, attention && styles.attendanceMetricAttention]}>
+    <Text style={[styles.attendanceMetricValue, attention && styles.attendanceMetricValueAttention]}>{value}</Text>
+    <Text style={styles.metricLabel}>{label}</Text>
+  </View>;
+}
+
 function PanelHeader({ title, action, onPress }: { title: string; action?: string; onPress?: () => void }) {
   return <View style={styles.panelHeader}>
     <Text style={styles.panelTitle}>{title}</Text>
@@ -394,6 +412,11 @@ const styles = StyleSheet.create({
   metricValue: { color: colors.ink, fontSize: 24, fontWeight: '800' },
   metricValueAttention: { color: '#8A6D2A' },
   metricLabel: { color: colors.muted, fontSize: 11, marginTop: 6 },
+  attendanceMetrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  attendanceMetric: { backgroundColor: colors.paper, borderColor: colors.line, borderRadius: 7, borderWidth: 1, minHeight: 72, padding: 11, width: '48%' },
+  attendanceMetricAttention: { backgroundColor: '#FDF9EF', borderTopColor: colors.warning, borderTopWidth: 3 },
+  attendanceMetricValue: { color: colors.ink, fontSize: 20, fontWeight: '800' },
+  attendanceMetricValueAttention: { color: '#8A6D2A' },
   warningBox: { backgroundColor: '#FFF8E8', borderColor: colors.warning, borderRadius: 7, borderWidth: 1, color: colors.ink, fontSize: 12, lineHeight: 18, marginBottom: 12, padding: 12 },
   panel: { backgroundColor: colors.white, borderColor: colors.line, borderRadius: 8, borderWidth: 1, marginBottom: 12, padding: 14 },
   panelHeader: { alignItems: 'flex-start', flexDirection: 'row', gap: 8, justifyContent: 'space-between', marginBottom: 9 },

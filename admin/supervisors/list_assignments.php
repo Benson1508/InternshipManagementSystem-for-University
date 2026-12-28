@@ -4,10 +4,10 @@
 // Faculty admins see only assignments for students in their faculty.
 
 $pageTitle    = 'Supervision Assignments';
-$pageSubtitle = 'All university supervisor assignments and their progress';
+$pageSubtitle = 'University supervisor assignments and their progress';
 
 define('REQUIRE_LOGIN', true);
-define('REQUIRE_MAIN_ADMIN', true);
+define('REQUIRE_ADMIN', true);
 
 require_once dirname(__DIR__, 2) . '/config/config.php';
 require_once dirname(__DIR__, 2) . '/config/database.php';
@@ -21,6 +21,10 @@ require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 $status     = isset($_GET['status'])     ? trim($_GET['status'])     : '';   // active|completed|cancelled
 $progress   = isset($_GET['progress'])   ? trim($_GET['progress'])   : '';   // pending|done|all
 $search     = isset($_GET['search'])     ? trim($_GET['search'])     : '';
+$academicYear = isset($_GET['academic_year']) && is_string($_GET['academic_year'])
+    && preg_match('/^\d{4}\/\d{4}$/D', trim($_GET['academic_year']))
+    ? trim($_GET['academic_year'])
+    : '';
 $facultyId  = isset($_GET['faculty_id']) ? (int)$_GET['faculty_id']  : 0;
 $supervisorId = isset($_GET['supervisor_id']) ? (int)$_GET['supervisor_id'] : 0;
 $page       = isset($_GET['page'])       ? max(1, (int)$_GET['page']) : 1;
@@ -38,6 +42,7 @@ $order = (isset($_GET['order']) && strtolower($_GET['order']) === 'asc') ? 'ASC'
 // Faculty scope (main admin: null; faculty admin: id)
 // ============================================
 $facultyScope = getFacultyScope();
+$pageSubtitle .= $facultyScope === null ? ' across all faculties' : ' in your faculty';
 
 // ============================================
 // WHERE clause
@@ -53,6 +58,11 @@ if (!empty($status) && in_array($status, ['active','completed','cancelled'], tru
 if ($supervisorId > 0) {
     $whereConditions[] = "sa.supervisor_id = ?";
     $params[] = $supervisorId;
+}
+
+if ($academicYear !== '') {
+    $whereConditions[] = 'i.academic_year = ?';
+    $params[] = $academicYear;
 }
 
 if ($facultyId > 0) {
@@ -174,7 +184,7 @@ $sql = "
            (SELECT COUNT(*) FROM supervision_periods sp
             WHERE sp.assignment_id = sa.assignment_id) AS total_periods,
            (SELECT COUNT(*) FROM supervision_periods sp
-            WHERE sp.assignment_id = sa.assignment_id AND sp.status = 'pending') AS pending_periods,
+            WHERE sp.assignment_id = sa.assignment_id AND sp.status IN ('pending', 'inactive')) AS pending_periods,
            (SELECT COUNT(*) FROM supervision_periods sp
             WHERE sp.assignment_id = sa.assignment_id AND sp.status = 'done') AS done_periods
     FROM supervisor_assignments sa
@@ -224,9 +234,11 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <a href="<?php echo BASE_URL; ?>/admin/supervisors/auto_assign_supervisors.php" class="btn btn-primary">
              Assign Supervisors Automatically
         </a>
-        <a href="<?php echo BASE_URL; ?>/admin/supervisors/list_supervisors.php" class="btn btn-secondary">
-             All Supervisors
-        </a>
+        <?php if ($facultyScope === null): ?>
+            <a href="<?php echo BASE_URL; ?>/admin/supervisors/list_supervisors.php" class="btn btn-secondary">
+                 All Supervisors
+            </a>
+        <?php endif; ?>
     </div>
 
     <!-- Status tabs -->
@@ -255,7 +267,7 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
         <a href="?<?php echo http_build_query(array_merge($_GET, ['progress' => '', 'page' => 1])); ?>"
            class="pf-chip <?php echo $progress === '' ? 'active' : ''; ?>">All</a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['progress' => 'pending', 'page' => 1])); ?>"
-           class="pf-chip <?php echo $progress === 'pending' ? 'active' : ''; ?>">⏳ Has pending periods</a>
+           class="pf-chip <?php echo $progress === 'pending' ? 'active' : ''; ?>">Has pending periods</a>
         <a href="?<?php echo http_build_query(array_merge($_GET, ['progress' => 'done', 'page' => 1])); ?>"
            class="pf-chip <?php echo $progress === 'done' ? 'active' : ''; ?>"> All periods done</a>
     </div>
@@ -299,9 +311,12 @@ require_once dirname(__DIR__, 2) . '/includes/header.php';
 
                 <input type="hidden" name="status" value="<?php echo htmlspecialchars($status); ?>">
                 <input type="hidden" name="progress" value="<?php echo htmlspecialchars($progress); ?>">
+                <?php if ($academicYear !== ''): ?>
+                    <input type="hidden" name="academic_year" value="<?php echo htmlspecialchars($academicYear, ENT_QUOTES, 'UTF-8'); ?>">
+                <?php endif; ?>
 
                 <div class="filter-actions">
-                    <?php if (!empty($search) || !empty($status) || $facultyId > 0 || $supervisorId > 0 || $progress !== ''): ?>
+                    <?php if (!empty($search) || !empty($status) || $facultyId > 0 || $supervisorId > 0 || $progress !== '' || $academicYear !== ''): ?>
                         <a href="<?php echo BASE_URL; ?>/admin/supervisors/list_assignments.php"
                            class="btn btn-secondary">Clear</a>
                     <?php endif; ?>
